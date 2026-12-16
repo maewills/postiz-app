@@ -32,6 +32,13 @@ services:
     volumes:
       - postiz-config:/config/
       - postiz-uploads:/uploads/
+      - ./healthcheck.sh:/healthcheck.sh:ro
+    healthcheck:
+      test: ['CMD', 'sh', '/healthcheck.sh']
+      interval: 30s
+      timeout: 20s
+      retries: 3
+      start_period: 60s
     ports:
       - '${POSTIZ_BIND:-127.0.0.1}:${POSTIZ_PORT:-4007}:5000'
     networks: [postiz, temporal]

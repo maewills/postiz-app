@@ -148,7 +148,9 @@ chmod 600 .env
 say "Starting Postiz privately (first start downloads ~3 GB, allow 3-5 minutes)"
 docker compose pull -q --ignore-pull-failures 2>/dev/null || true
 docker compose up -d --remove-orphans
-CHECK_TIMEOUT=600 ./check.sh >/dev/null || { ./check.sh || true; die "Postiz did not start. See: cd $DIR/selfhost && docker compose logs postiz"; }
+if ! CHECK_TIMEOUT=600 ./check.sh >/dev/null; then
+  ./check.sh || die "Postiz did not start. See: cd $DIR/selfhost && docker compose logs postiz"
+fi
 
 # ---------------------------------------------------------------- your account
 PORT="$(grep -E '^POSTIZ_PORT=' .env | cut -d= -f2)"
