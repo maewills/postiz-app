@@ -238,6 +238,35 @@ else
   cleanup_real
 fi
 
+# ------------------------------------------------------------------ real Caddy routing
+echo "Caddyfile routing (real Caddy)"
+if [[ -z "$REAL_DOCKER" ]] || ! "$REAL_DOCKER" info >/dev/null 2>&1; then
+  echo "  (skipped: Docker is not running here)"
+else
+  C="$T/caddy"; mkdir -p "$C"; net="postiz-kit-test-$$"
+  # A stand-in for the Postiz container that answers with the path it was asked for.
+  printf ':5000 {\n\trespond "{uri}"\n}\n' > "$C/echo.Caddyfile"
+  cleanup_caddy() { "$REAL_DOCKER" rm -f "$net-app" "$net-edge" >/dev/null 2>&1; "$REAL_DOCKER" network rm "$net" >/dev/null 2>&1; }
+  cleanup_caddy
+  "$REAL_DOCKER" network create "$net" >/dev/null
+  "$REAL_DOCKER" run -d --name "$net-app" --network "$net" --network-alias postiz \
+    -v "$C/echo.Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2 >/dev/null
+  "$REAL_DOCKER" run -d --name "$net-edge" --network "$net" -e POSTIZ_DOMAIN=:8080 \
+    -v "$KIT/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2 >/dev/null
+  get() { "$REAL_DOCKER" exec "$net-edge" wget -qO- "http://127.0.0.1:8080$1" 2>/dev/null; }
+  for _ in $(seq 1 30); do [[ "$(get /ping)" == /ping ]] && break; sleep 1; done
+  route() { t "$1  ->  $2" test "$(get "$1")" = "$2"; }
+  route /auth/login /auth/login
+  route /api/mcp/some-key /api/mcp/some-key
+  route "/oauth/authorize?client_id=x" "/oauth/authorize?client_id=x"
+  route /mcp-oauth-dynamic /api/mcp-oauth-dynamic
+  route /.well-known/oauth-protected-resource/mcp-oauth-dynamic /api/.well-known/oauth-protected-resource/mcp-oauth-dynamic
+  route /.well-known/oauth-authorization-server/mcp-oauth-dynamic /api/.well-known/oauth-authorization-server/mcp-oauth-dynamic
+  route /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource
+  route /mcp-oauth-dynamic-other /mcp-oauth-dynamic-other
+  cleanup_caddy
+fi
+
 echo
 echo "$pass passed, $fail failed"
 (( fail == 0 ))

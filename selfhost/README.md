@@ -118,6 +118,28 @@ cd /opt/postiz/selfhost && sudo docker compose up -d
 
 Platform-by-platform guides: https://docs.postiz.com/providers
 
+## 4. Connect Postiz to Claude (optional)
+
+Your Postiz has its own MCP server, so Claude can list your channels and
+schedule posts for you. Use **your** address, not `mcp.postiz.com` (that one
+is Postiz's hosted cloud).
+
+**With a sign-in (recommended).** In Claude: **Settings → Connectors → Add
+custom connector**, and enter:
+
+```
+https://YOUR-POSTIZ-ADDRESS/mcp-oauth-dynamic
+```
+
+Claude opens your Postiz, you log in and click **Approve**. No key is stored
+in the connector. (Needs the Caddy setup from this kit; with a Cloudflare
+Tunnel use the key method below.)
+
+**With an API key.** In Postiz open **Settings → Agents / Dev** and copy the
+MCP URL. It looks like `https://YOUR-POSTIZ-ADDRESS/api/mcp/<your key>`. Add
+that as the custom connector URL instead. The key is part of the address, so
+treat the whole URL like a password.
+
 ## Security: what the installer does for you
 
 | Risk | Protection |
@@ -257,4 +279,4 @@ that sign-up is closed.
 | `check.sh` | Health, security and backup check |
 | `tests/run.sh` | Automated tests for this kit (`sudo bash selfhost/tests/run.sh`) |
 | `healthcheck.sh` | Auto-restarts the backend if it hangs |
-| `Caddyfile` | HTTPS and security headers |
+| `Caddyfile` | HTTPS, security headers, MCP sign-in routes |

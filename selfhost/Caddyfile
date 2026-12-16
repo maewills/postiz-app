@@ -12,5 +12,16 @@
 	request_body {
 		max_size 2GB
 	}
-	reverse_proxy postiz:5000
+	# Connect Claude (or another MCP client) with a normal sign-in instead of
+	# an API key. Postiz advertises these OAuth addresses at the top of the
+	# domain, but its backend lives under /api, so pass them through to it.
+	@mcp_oauth path /mcp-oauth-dynamic /mcp-oauth-dynamic/* /.well-known/oauth-protected-resource/mcp-oauth-dynamic /.well-known/oauth-authorization-server/mcp-oauth-dynamic
+	handle @mcp_oauth {
+		rewrite * /api{uri}
+		reverse_proxy postiz:5000
+	}
+
+	handle {
+		reverse_proxy postiz:5000
+	}
 }
