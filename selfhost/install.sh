@@ -192,10 +192,20 @@ LOCAL="http://127.0.0.1:${PORT:-4007}"
 HAS_ACCOUNT=0
 if (( UPDATE )); then
   [[ "$(can_register)" == false ]] && HAS_ACCOUNT=1
-  if [[ "$(docker inspect -f '{{.State.Status}}' postiz-postgres 2>/dev/null || true)" == running ]]; then
-    say "Backing up before the update"
-    ./backup.sh || die "Backup failed, so nothing was changed. Fix the error above and run this again."
+  # Never update without a backup: Postiz changes the database on start.
+  # If the stack is stopped, start just the database to take one.
+  say "Backing up before the update"
+  db_state() { docker inspect -f '{{.State.Status}}' postiz-postgres 2>/dev/null || true; }
+  if [[ "$(db_state)" != running ]]; then
+    docker compose up -d postiz-postgres >/dev/null 2>&1 || true
+    for _ in $(seq 1 30); do
+      [[ "$(db_state)" == running ]] && docker exec postiz-postgres pg_isready -q -U postiz -d postiz 2>/dev/null && break
+      sleep "${DB_WAIT_SLEEP:-2}"
+    done
   fi
+  [[ "$(db_state)" == running ]] \
+    || die "Could not start the database to back it up, so nothing was changed. See: cd $DIR/selfhost && docker compose logs postiz-postgres"
+  ./backup.sh || die "Backup failed, so nothing was changed. Fix the error above and run this again."
 fi
 
 say "Configuring $URL"

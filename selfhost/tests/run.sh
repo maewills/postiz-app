@@ -40,7 +40,7 @@ new_box() {
 # install ARGS...: run the installer in the current box; output goes to $OUT.
 install() {
   PATH="$STUBS:$REAL_PATH" STUB_STATE="$BOX/state" POSTIZ_TEST_ROOT="$BOX/root" \
-    BACKUP_DIR="$BOX/backups" PUBLIC_WAIT_TRIES=2 PUBLIC_WAIT_SLEEP=0 \
+    BACKUP_DIR="$BOX/backups" PUBLIC_WAIT_TRIES=2 PUBLIC_WAIT_SLEEP=0 DB_WAIT_SLEEP=0 \
     bash "$KIT/install.sh" --repo "$REPO" --dir "$DIR" "$@" > "$OUT" 2>&1 </dev/null
 }
 events() { cat "$BOX/state/events" 2>/dev/null; }
@@ -139,6 +139,17 @@ install; t "hand-edited kit file: stops with a clear message" has "$OUT" "edited
 git -C "$DIR" checkout -q -- .
 install --domain x.1-2-3-4.sslip.io; t "cannot switch to a shared address later" has "$OUT" "shared address"
 
+new_box stopped
+install --domain postiz.example.com --email me@example.com
+rm -f "$BOX/state/started" "$BOX/backups"/*; : > "$BOX/state/events"
+t "update of a stopped install succeeds" install
+t "stopped install: database started first to back it up" test "$(events | head -1)" = "DBUP"
+t "stopped install: backup taken before updating" bash -c "ls '$BOX/backups'/postiz-*.tar.gz"
+rm -f "$BOX/state/started" "$BOX/backups"/*; : > "$BOX/state/events"
+STUB_DB_BROKEN=1 install
+t "database will not start: stops, nothing changed" has "$OUT" "nothing was changed"
+t "database will not start: Postiz was not restarted" bash -c "! grep -q '^UP' '$BOX/state/events'"
+
 new_box halfway
 install --domain postiz.example.com --email me@example.com; rm -f "$BOX/state/account"; : > "$BOX/state/events"
 t "re-run after an install that never made the account" install --email me@example.com
@@ -176,7 +187,7 @@ elif "$REAL_DOCKER" inspect postiz-postgres >/dev/null 2>&1 || "$REAL_DOCKER" vo
   echo "  (skipped: a real Postiz exists on this machine and tests must not touch it)"
 else
   R="$T/real"; mkdir -p "$R/kit" "$R/bin" "$R/backups"
-  cp "$KIT/backup.sh" "$R/kit/"; printf 'POSTGRES_PASSWORD=pw\nBACKUP_KEEP_DAYS=7\n' > "$R/kit/.env"
+  cp "$KIT/backup.sh" "$R/kit/"; printf 'POSTGRES_PASSWORD=pw\nJWT_SECRET=original-secret\nBACKUP_KEEP_DAYS=7\n' > "$R/kit/.env"
   # Real docker, except 'docker compose' (there is no real Postiz stack here).
   printf '#!/usr/bin/env bash\n[[ "$1" == compose ]] && { echo "compose $*" >> "%s/compose.log"; exit 0; }\nexec "%s" "$@"\n' "$R" "$REAL_DOCKER" > "$R/bin/docker"
   chmod +x "$R/bin/docker"
@@ -204,7 +215,10 @@ else
   # Lose data, then restore.
   pg -c "delete from posts where id=2; insert into posts values (3,'made after the backup'); create table junk(x int);"
   up 'rm -rf /uploads/2026 && echo stray > /uploads/stray.txt'
+  sed -i 's/^JWT_SECRET=.*/JWT_SECRET=new-server-secret/' "$R/kit/.env"   # as on a new server
   t "restore runs" bk restore "$file"
+  t "JWT_SECRET restored so saved channel logins still decrypt" has "$R/kit/.env" "JWT_SECRET=original-secret"
+  t "other settings on this server are kept" has "$R/kit/.env" "BACKUP_KEEP_DAYS=7"
   t "deleted row is back" test "$(pg -c 'select body from posts where id=2')" = "scheduled ✨"
   t "rows made after the backup are gone" test "$(pg -c 'select count(*) from posts')" = 2
   t "tables made after the backup are gone" test "$(pg -c "select count(*) from pg_tables where tablename='junk'")" = 0

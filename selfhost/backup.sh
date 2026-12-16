@@ -78,7 +78,7 @@ restore() {
   fi
   work="$(mktemp -d)"
   trap 'rm -rf "$work"' EXIT
-  tar -C "$work" -xzf "$file" db.sql uploads.tar
+  tar -C "$work" -xzf "$file" db.sql uploads.tar env
   grep -q 'PostgreSQL database dump complete' < <(tail -n 5 "$work/db.sql") || die "The backup's database dump is incomplete."
 
   log "Stopping Postiz"
@@ -91,10 +91,27 @@ restore() {
   log "Restoring uploads"
   uploads_sh "" 'find /uploads -mindepth 1 -delete && tar -C /uploads -xf -' < "$work/uploads.tar" \
     || die "Could not restore uploads."
+  # Postiz encrypts stored channel logins with JWT_SECRET, so the restored
+  # database only works with the secret it was saved with.
+  local old_jwt tmp line
+  old_jwt="$({ grep -E '^JWT_SECRET=' "$work/env" || true; } | tail -1 | cut -d= -f2-)"
+  if [[ -z "$old_jwt" ]]; then
+    log "WARNING: the backup holds no JWT_SECRET; connected channels may need reconnecting."
+  elif [[ "$old_jwt" != "$(env_get JWT_SECRET)" ]]; then
+    cp .env .env.bak
+    tmp="$(mktemp)"
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      [[ "$line" == JWT_SECRET=* ]] && line="JWT_SECRET=$old_jwt"
+      printf '%s\n' "$line"
+    done < .env > "$tmp"
+    grep -q '^JWT_SECRET=' "$tmp" || printf 'JWT_SECRET=%s\n' "$old_jwt" >> "$tmp"
+    cat "$tmp" > .env; rm -f "$tmp"; chmod 600 .env
+    log "JWT_SECRET restored from the backup (previous .env kept as .env.bak)"
+  fi
   log "Starting Postiz"
   docker compose up -d >/dev/null
   rm -rf "$work"; trap - EXIT
-  log "Restore finished. The .env inside the backup was NOT applied; to see it: tar -xzOf $file env"
+  log "Restore finished. Other settings in the backup (social app keys) were not applied; to see them: tar -xzOf $file env"
 }
 
 case "${1:-}" in

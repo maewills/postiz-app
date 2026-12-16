@@ -191,8 +191,10 @@ being copied off the server.
 
 **Move to a new server:** install there with the same `--domain` (after
 pointing the DNS record at the new IP), copy a backup file over, and run
-`sudo ./backup.sh restore <file>`. Your social app keys are in the `env` file
-inside the backup: `tar -xzOf <file> env`.
+`sudo ./backup.sh restore <file>`. Restore also brings back the secret that
+your connected channels are encrypted with, so they keep working. Your social
+app keys are in the `env` file inside the backup (`tar -xzOf <file> env`);
+copy the ones you use into the new `.env`.
 
 Postiz's backend can occasionally hang while starting
 (upstream issue gitroomhq/postiz-app#2026). The container's health check
