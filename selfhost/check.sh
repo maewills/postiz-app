@@ -54,8 +54,12 @@ if (( SIGNUP )); then
   code="$(curl -sS -o /dev/null -D "$hdrs" -w '%{http_code}' -H 'Content-Type: application/json' \
     -d "{\"email\":\"$email\",\"password\":\"Check-$(date +%s)!\",\"company\":\"Self-host check\",\"provider\":\"LOCAL\"}" \
     "$BASE/api/auth/register")"
-  token="$(grep -i '^auth:' "$hdrs" | head -1 | cut -d' ' -f2 | tr -d '\r')"
-  org="$(grep -i '^showorg:' "$hdrs" | head -1 | cut -d' ' -f2 | tr -d '\r')"
+  # On http (NOT_SECURED=true) Postiz returns auth in headers; on https it
+  # only sets cookies. Accept either.
+  hval() { grep -i "^$1:" "$hdrs" | head -1 | cut -d' ' -f2 | tr -d '\r'; }
+  cval() { grep -i '^set-cookie:' "$hdrs" | grep -o "$1=[^;]*" | head -1 | cut -d= -f2- | tr -d '\r'; }
+  token="$(hval auth)"; [[ -n "$token" ]] || token="$(cval auth)"
+  org="$(hval showorg)"; [[ -n "$org" ]] || org="$(cval showorg)"
   rm -f "$hdrs"
   if [[ "$code" == 200 && -n "$token" ]]; then ok "account created ($email)"; else bad "sign-up failed (HTTP $code)"; fi
   if [[ -n "$token" ]]; then

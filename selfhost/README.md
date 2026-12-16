@@ -7,7 +7,7 @@ everything you need.
 
 | File | What it does |
 | --- | --- |
-| `setup.sh` | Creates `.env` with random passwords and your URL |
+| `setup.sh` | Creates `.env` with random passwords and your URL; `--set-url` changes the URL later |
 | `docker-compose.yml` | Postiz + Postgres + Redis + Temporal (the scheduler) |
 | `.env.example` | Every setting, explained. `setup.sh` copies it to `.env` |
 | `check.sh` | Health check: proves the app, API and scheduler all work |
@@ -59,18 +59,14 @@ address. Cloudflare Tunnel gives you one for free, with no router changes:
    Copy the token it shows.
 3. In the tunnel's **Public Hostname** tab add `postiz.yourdomain.com` →
    service `http://postiz:5000`.
-4. Re-run setup with the new address, paste the token, and start the tunnel:
+4. Point Postiz at the new address (keeps your passwords, data and
+   `DISABLE_REGISTRATION` setting), paste the token, and start the tunnel:
 
 ```bash
-docker compose down              # keeps your data
-./setup.sh --force https://postiz.yourdomain.com
+./setup.sh --set-url https://postiz.yourdomain.com
 # edit .env: CLOUDFLARE_TUNNEL_TOKEN=<token>
 docker compose --profile tunnel up -d
 ```
-
-> `--force` makes new database passwords. On a stack that already has data,
-> edit the three URL lines in `.env` by hand instead and delete the
-> `NOT_SECURED=true` line.
 
 ## 3. Connect social accounts
 
@@ -138,6 +134,7 @@ docker exec postiz-postgres pg_dump -U postiz postiz > postiz-backup.sql
 | Social login says "redirect URI mismatch" | The callback URL in the developer app must be `<FRONTEND_URL>/integrations/social/<platform>` |
 | Posts stay "scheduled" | `./check.sh` — the background worker line must pass; then `docker compose logs postiz` |
 | Images missing in posts | Platforms fetch media from your public URL; use the Cloudflare Tunnel setup |
+| Moved to a new address | `./setup.sh --set-url <new URL>` then `docker compose up -d` |
 | Want to reset everything | `docker compose down -v` deletes **all** data, then `./setup.sh --force` |
 
 If you ever add `STRIPE_*` keys, billing switches on and the free-plan limits
