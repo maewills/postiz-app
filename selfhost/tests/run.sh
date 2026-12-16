@@ -114,6 +114,7 @@ t "printed password matches the one sent" bash -c "p=\$(sed -n 's/.*Password: */
 t "nightly backup scheduled" has "$BOX/root/etc/cron.d/postiz-backup" "$DIR/selfhost/backup.sh"
 t "SSH passwords turned off (a key exists)" has "$BOX/root/etc/ssh/sshd_config.d/10-postiz-hardening.conf" "PasswordAuthentication no"
 t "opens only web ports in the firewall" bash -c "grep -c '^iptables -C INPUT' '$BOX/state/log' | grep -qx 3"
+t "fresh install: no extra Caddy restart" test ! -f "$BOX/state/caddy"
 t "reports the live address" has "$OUT" "Postiz is live:  https://postiz.example.com"
 
 # ------------------------------------------------------------------ install.sh: update
@@ -124,6 +125,7 @@ echo "LINKEDIN_CLIENT_ID=my-own-key" >> "$ENVF"
 : > "$BOX/state/events"; rm -f "$BOX/state/register-body"
 t "update succeeds with no options" install
 t "stays public during the update, no private phase" test "$(events | tr '\n' '|')" = "UP profiles=caddy account=yes image=|UP profiles=caddy account=yes image=|"
+t "Caddy recreated so an updated Caddyfile takes effect" has "$BOX/state/caddy" "--force-recreate --no-deps caddy"
 t "no second account is created" test ! -f "$BOX/state/register-body"
 t "secrets unchanged" test "$(grep -E '^(JWT_SECRET|POSTGRES_PASSWORD|TEMPORAL_DB_PASSWORD)=' "$ENVF")" = "$secrets"
 t "domain kept" has "$ENVF" "POSTIZ_DOMAIN=postiz.example.com"
@@ -161,6 +163,8 @@ new_box tunnel
 STUB_DNS=198.51.100.9 t "tunnel install succeeds without a DNS record here" install --domain postiz.example.com --email me@example.com --tunnel-token tok123
 t "tunnel profile used" test "$(events | tail -1)" = "UP profiles=tunnel account=yes image="
 t "tunnel token saved" has "$ENVF" "CLOUDFLARE_TUNNEL_TOKEN=tok123"
+install --domain postiz.example.com --tunnel-token tok123
+t "tunnel update: Caddy is not touched" test ! -f "$BOX/state/caddy"
 t "no firewall ports opened in tunnel mode" bash -c "! grep -q '^iptables' '$BOX/state/log'"
 
 new_box noharden

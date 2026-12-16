@@ -282,6 +282,12 @@ fi
 say "Going public at $URL"
 set_env COMPOSE_PROFILES "$MODE"
 docker compose up -d
+if [[ $MODE == caddy ]] && (( UPDATE )); then
+  # A running Caddy keeps the Caddyfile it started with; recreate it so an
+  # updated one takes effect (certificates are kept in its volume).
+  docker compose up -d --force-recreate --no-deps caddy >/dev/null 2>&1 \
+    || warn "Could not restart Caddy; run: docker compose up -d --force-recreate caddy"
+fi
 
 ok=0
 for _ in $(seq 1 "${PUBLIC_WAIT_TRIES:-30}"); do
