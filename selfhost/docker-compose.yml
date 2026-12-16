@@ -1,0 +1,165 @@
+# Postiz self-hosted stack — free, no paid plan, every feature unlocked.
+#
+# Usage:   ./setup.sh            (creates .env with random secrets)
+#          docker compose up -d  (first start takes ~2 minutes)
+#
+# All settings live in .env — you should never need to edit this file.
+# Billing stays off because STRIPE_* keys are left empty, which makes every
+# account "ULTIMATE" with unlimited channels and posts.
+
+name: postiz
+
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  postiz:
+    <<: *restart
+    image: ${POSTIZ_IMAGE:-ghcr.io/gitroomhq/postiz-app:latest}
+    container_name: postiz
+    env_file: .env
+    environment:
+      # Wiring between containers. Do not change.
+      DATABASE_URL: postgresql://postiz:${POSTGRES_PASSWORD}@postiz-postgres:5432/postiz
+      REDIS_URL: redis://postiz-redis:6379
+      BACKEND_INTERNAL_URL: http://localhost:3000
+      TEMPORAL_ADDRESS: temporal:7233
+      IS_GENERAL: 'true'
+      STORAGE_PROVIDER: ${STORAGE_PROVIDER:-local}
+      UPLOAD_DIRECTORY: /uploads
+      NEXT_PUBLIC_UPLOAD_DIRECTORY: /uploads
+      NX_ADD_PLUGINS: 'false'
+    volumes:
+      - postiz-config:/config/
+      - postiz-uploads:/uploads/
+    ports:
+      - '${POSTIZ_BIND:-127.0.0.1}:${POSTIZ_PORT:-4007}:5000'
+    networks: [postiz, temporal]
+    depends_on:
+      postiz-postgres:
+        condition: service_healthy
+      postiz-redis:
+        condition: service_healthy
+      temporal:
+        condition: service_healthy
+
+  postiz-postgres:
+    <<: *restart
+    image: postgres:17-alpine
+    container_name: postiz-postgres
+    environment:
+      POSTGRES_USER: postiz
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run ./setup.sh first}
+      POSTGRES_DB: postiz
+    volumes:
+      - postiz-postgres:/var/lib/postgresql/data
+    networks: [postiz]
+    healthcheck:
+      test: pg_isready -U postiz -d postiz
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  postiz-redis:
+    <<: *restart
+    image: redis:7.2
+    container_name: postiz-redis
+    volumes:
+      - postiz-redis:/data
+    networks: [postiz]
+    healthcheck:
+      test: redis-cli ping
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  # ---------- Temporal: runs scheduled posts in the background ----------
+  temporal-elasticsearch:
+    <<: *restart
+    image: elasticsearch:7.17.27
+    container_name: temporal-elasticsearch
+    environment:
+      - discovery.type=single-node
+      - ES_JAVA_OPTS=-Xms256m -Xmx256m
+      - xpack.security.enabled=false
+      - cluster.routing.allocation.disk.threshold_enabled=true
+      - cluster.routing.allocation.disk.watermark.low=512mb
+      - cluster.routing.allocation.disk.watermark.high=256mb
+      - cluster.routing.allocation.disk.watermark.flood_stage=128mb
+    volumes:
+      - temporal-elasticsearch:/usr/share/elasticsearch/data
+    networks: [temporal]
+
+  temporal-postgresql:
+    <<: *restart
+    image: postgres:16
+    container_name: temporal-postgresql
+    environment:
+      POSTGRES_USER: temporal
+      POSTGRES_PASSWORD: ${TEMPORAL_DB_PASSWORD:?run ./setup.sh first}
+    volumes:
+      - temporal-postgresql:/var/lib/postgresql/data
+    networks: [temporal]
+
+  temporal:
+    <<: *restart
+    image: temporalio/auto-setup:1.28.1
+    container_name: temporal
+    depends_on: [temporal-postgresql, temporal-elasticsearch]
+    environment:
+      - DB=postgres12
+      - DB_PORT=5432
+      - POSTGRES_USER=temporal
+      - POSTGRES_PWD=${TEMPORAL_DB_PASSWORD}
+      - POSTGRES_SEEDS=temporal-postgresql
+      - DYNAMIC_CONFIG_FILE_PATH=config/dynamicconfig/development-sql.yaml
+      - ENABLE_ES=true
+      - ES_SEEDS=temporal-elasticsearch
+      - ES_VERSION=v7
+      - TEMPORAL_NAMESPACE=default
+    volumes:
+      - ../dynamicconfig:/etc/temporal/config/dynamicconfig
+    networks: [temporal]
+    healthcheck:
+      test: ['CMD-SHELL', 'temporal operator cluster health --address $$(hostname -i):7233 | grep -q SERVING']
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  # Optional dashboard for background jobs: http://localhost:8080
+  temporal-ui:
+    <<: *restart
+    image: temporalio/ui:2.34.0
+    container_name: temporal-ui
+    profiles: [debug]
+    environment:
+      - TEMPORAL_ADDRESS=temporal:7233
+    networks: [temporal]
+    ports:
+      - '127.0.0.1:8080:8080'
+
+  # Optional free public HTTPS URL via Cloudflare Tunnel.
+  # Set CLOUDFLARE_TUNNEL_TOKEN in .env, then: docker compose --profile tunnel up -d
+  cloudflared:
+    <<: *restart
+    image: cloudflare/cloudflared:latest
+    container_name: postiz-tunnel
+    profiles: [tunnel]
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN:-}
+    networks: [postiz]
+    depends_on: [postiz]
+
+volumes:
+  postiz-config:
+  postiz-uploads:
+  postiz-postgres:
+  postiz-redis:
+  temporal-elasticsearch:
+  temporal-postgresql:
+
+networks:
+  postiz:
+  temporal:
