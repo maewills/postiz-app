@@ -21,3 +21,9 @@ dist
 .git
 .github
 reports
+# Never send local secrets or the self-host kit into an image
+.env
+**/.env
+**/.env.*
+!**/.env.example
+selfhost

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Health check for a running self-hosted Postiz.
+# Health and security check for a running self-hosted Postiz.
 #
 #   ./check.sh            checks containers, web app, API and background worker
 #   ./check.sh --signup   also creates a throwaway account to prove sign-up,
 #                         login and the unlocked (free, unlimited) plan work.
-#                         Only use --signup while DISABLE_REGISTRATION=false.
+#                         Skipped automatically once sign-up is closed.
 #
 # Exit code 0 = everything passed.
 set -uo pipefail
@@ -46,6 +46,30 @@ wait_for "Web app answers" sh -c "curl -fsS -o /dev/null '$BASE/auth/login'"
 wait_for "API answers" sh -c "curl -fsS '$BASE/api/auth/can-register'"
 wait_for "Background worker connected to Temporal" sh -c \
   "docker exec temporal sh -c 'temporal task-queue describe --task-queue main --address \$(hostname -i):7233' | grep -q '@'"
+
+echo "Security"
+perm="$(stat -c '%a' .env 2>/dev/null || stat -f '%Lp' .env)"
+[[ "$perm" == 600 ]] && ok ".env readable only by its owner" || bad ".env permissions are $perm (fix: chmod 600 .env)"
+reg="$(curl -fsS "$BASE/api/auth/can-register" 2>/dev/null || true)"
+if grep -qE '^DISABLE_REGISTRATION=true' .env; then
+  if [[ "$reg" == *'"register":false'* ]]; then ok "sign-up closed (an account exists)"
+  else ok "sign-up open for the first account only"; fi
+else
+  echo "  ! DISABLE_REGISTRATION is not true: anyone who finds this server can sign up"
+fi
+url="$(grep -E '^FRONTEND_URL=' .env | cut -d= -f2)"
+if [[ "$url" == https://* ]] && grep -qE '^NOT_SECURED=' .env; then
+  bad "NOT_SECURED is on while using https (remove it from .env)"
+fi
+exposed="$(docker compose ps --format '{{.Names}} {{.Ports}}' | tr ',' '\n' \
+  | grep -E '(0\.0\.0\.0|\[?::\]?):[0-9]+->' | grep -vE ':(80|443)->(80|443)/' || true)"
+[[ -z "$exposed" ]] && ok "databases, Redis and Temporal not reachable from outside" \
+  || bad "ports open to the network: $(echo "$exposed" | tr '\n' ' ')"
+
+if (( SIGNUP )) && [[ "$reg" != *'"register":true'* ]]; then
+  echo "  (--signup skipped: sign-up is closed, which is what you want)"
+  SIGNUP=0
+fi
 
 if (( SIGNUP )); then
   echo "Sign-up and plan"
