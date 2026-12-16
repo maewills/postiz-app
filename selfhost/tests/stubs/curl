@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Fake curl for the installer tests: answers like a Postiz server would.
+echo "curl $*" >> "$STUB_STATE/log"
+url=""; out=""; fmt=""
+while (($#)); do
+  case "$1" in
+    -o) out="$2"; shift 2 ;;
+    -w) fmt="$2"; shift 2 ;;
+    -H|--max-time|--data-binary|-d) shift 2 ;;
+    http*) url="$1"; shift ;;
+    *) shift ;;
+  esac
+done
+emit() { if [[ -z "$out" ]]; then printf '%s' "$1"; elif [[ "$out" != /dev/null ]]; then printf '%s' "$1" > "$out"; fi; }
+case "$url" in
+  *ipify*|*ifconfig*) emit "${STUB_IP:-203.0.113.7}" ;;
+  */api/auth/can-register)
+    [[ -f "$STUB_STATE/started" ]] || exit 7
+    if [[ -f "$STUB_STATE/account" ]]; then emit '{"register":false}'; else emit '{"register":true}'; fi ;;
+  */api/auth/register)
+    cat > "$STUB_STATE/register-body"
+    echo "REGISTER profiles=$(grep -E '^COMPOSE_PROFILES=' .env | cut -d= -f2)" >> "$STUB_STATE/events"
+    [[ -n "${STUB_REGISTER_NOEFFECT:-}" ]] || touch "$STUB_STATE/account"
+    emit '{}'; [[ -z "$fmt" ]] || printf 200 ;;
+  https://*/auth/login) [[ -z "${STUB_PUBLIC_DOWN:-}" ]] || exit 22 ;;
+  *) : ;;
+esac

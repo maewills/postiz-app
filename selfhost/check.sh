@@ -8,7 +8,7 @@
 #
 # Exit code 0 = everything passed.
 set -uo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")" || exit 1
 
 SIGNUP=0
 [[ "${1:-}" == "--signup" ]] && SIGNUP=1
@@ -66,6 +66,34 @@ exposed="$(docker compose ps --format '{{.Names}} {{.Ports}}' | tr ',' '\n' \
 [[ -z "$exposed" ]] && ok "databases, Redis and Temporal not reachable from outside" \
   || bad "ports open to the network: $(echo "$exposed" | tr '\n' ' ')"
 
+dom="$(grep -E '^POSTIZ_DOMAIN=' .env | cut -d= -f2)"
+case "$dom" in
+  *sslip.io|*nip.io|*duckdns.org)
+    bad "$dom is a shared address: your login cookie is not safe there (re-run install.sh with --domain on a domain you own)" ;;
+esac
+
+if [[ "$url" == https://* ]]; then
+  echo "Backups"
+  bdir="${BACKUP_DIR:-$(grep -E '^BACKUP_DIR=' .env | cut -d= -f2)}"; bdir="${bdir:-/var/backups/postiz}"
+  if [[ -n "$(find "$bdir" -maxdepth 1 -name 'postiz-*.tar.gz' -mmin -1560 2>/dev/null | head -1)" ]]; then
+    ok "backup made in the last 26 hours ($bdir)"
+  elif [[ -n "$(find "$bdir" -maxdepth 1 -name 'postiz-*.tar.gz' 2>/dev/null | head -1)" ]]; then
+    bad "newest backup in $bdir is over 26 hours old (see /var/log/postiz-backup.log)"
+  else
+    echo "  ! no backup yet (the first runs tonight, or now: sudo ./backup.sh)"
+  fi
+  if grep -qE '^BACKUP_REMOTE=.+' .env; then ok "backups are also copied off this server"
+  else echo "  ! backups stay on this server only: if the server is lost, so are they (README: Backups)"; fi
+
+  # Oracle reclaims Always Free servers whose CPU, network AND memory all
+  # stay under 20% for a week.
+  mem="$(awk '/MemTotal/ {t=$2} /MemAvailable/ {a=$2} END {if (t) print int((t-a)*100/t)}' /proc/meminfo 2>/dev/null || true)"
+  if [[ -n "$mem" ]]; then
+    if (( mem >= 20 )); then echo "  · memory in use: ${mem}%"
+    else echo "  ! memory in use: ${mem}% (under Oracle's 20% idle line; see README \"Oracle keeps it free\")"; fi
+  fi
+fi
+
 if (( SIGNUP )) && [[ "$reg" != *'"register":true'* ]]; then
   echo "  (--signup skipped: sign-up is closed, which is what you want)"
   SIGNUP=0
@@ -88,8 +116,8 @@ if (( SIGNUP )); then
   if [[ "$code" == 200 && -n "$token" ]]; then ok "account created ($email)"; else bad "sign-up failed (HTTP $code)"; fi
   if [[ -n "$token" ]]; then
     self="$(curl -sS -H "auth: $token" ${org:+-H "showorg: $org"} "$BASE/api/user/self")"
-    echo "$self" | grep -q '"tier":"ULTIMATE"' && ok "plan is ULTIMATE (no paywall)" || bad "unexpected plan: $self"
-    echo "$self" | grep -q '"totalChannels":10000' && ok "unlimited channels" || bad "channel limit not unlimited"
+    [[ "$self" == *'"tier":"ULTIMATE"'* ]] && ok "plan is ULTIMATE (no paywall)" || bad "unexpected plan: $self"
+    [[ "$self" == *'"totalChannels":10000'* ]] && ok "unlimited channels" || bad "channel limit not unlimited"
   fi
 fi
 

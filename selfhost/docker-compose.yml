@@ -1,6 +1,6 @@
 # Postiz self-hosted stack — free, no paid plan, every feature unlocked.
 #
-# Cloud server: sudo bash install.sh   (does everything below + HTTPS)
+# Cloud server: sudo bash install.sh --domain postiz.yourdomain.com   (does everything below + HTTPS)
 # By hand:      ./setup.sh && docker compose up -d   (first start ~2 minutes)
 #
 # All settings live in .env — you should never need to edit this file.
@@ -15,7 +15,10 @@ x-restart: &restart
 services:
   postiz:
     <<: *restart
-    image: ${POSTIZ_IMAGE:-ghcr.io/gitroomhq/postiz-app:latest}
+    # Pinned to a fixed release. To update, change the version here (in the
+    # repo), then run install.sh again: it backs up first. Postiz changes the
+    # database layout on start, so never follow ':latest' blindly.
+    image: ${POSTIZ_IMAGE:-ghcr.io/gitroomhq/postiz-app:v2.26.4}
     container_name: postiz
     env_file: .env
     environment:
@@ -170,7 +173,7 @@ services:
   # Set CLOUDFLARE_TUNNEL_TOKEN and COMPOSE_PROFILES=tunnel in .env.
   cloudflared:
     <<: *restart
-    image: cloudflare/cloudflared:latest
+    image: cloudflare/cloudflared:2026.12.1
     container_name: postiz-tunnel
     profiles: [tunnel]
     command: tunnel --no-autoupdate run

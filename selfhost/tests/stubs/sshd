@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+echo "sshd $*" >> "$STUB_STATE/log"
+
