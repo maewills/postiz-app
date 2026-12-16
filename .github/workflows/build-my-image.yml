@@ -1,20 +1,16 @@
 ---
 # Builds THIS repository's code into a Docker image on your own GitHub
 # Container Registry: ghcr.io/<your-github-name>/postiz-app
-# Free for public repositories. Runs on every push to main, or by hand from
-# the Actions tab ("Build my Postiz image" > Run workflow).
+# Free for public repositories. Runs only by hand, from the Actions tab
+# ("Build my Postiz image" > Run workflow): the self-host kit runs the
+# official Postiz image by default, so you need this only after you change
+# Postiz's own code in this fork.
 #
 # Use it from selfhost/.env:  POSTIZ_IMAGE=ghcr.io/<your-github-name>/postiz-app:latest
 name: 'Build my Postiz image'
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths-ignore:
-      - '**.md'
-      - 'selfhost/**'
-      - '.github/ISSUE_TEMPLATE/**'
 
 concurrency:
   group: build-my-image

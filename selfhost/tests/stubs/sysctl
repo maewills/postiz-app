@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+echo "sysctl $*" >> "$STUB_STATE/log"
+echo 262144

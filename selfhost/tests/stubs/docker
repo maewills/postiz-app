@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Fake docker for the installer tests.
+echo "docker $*" >> "$STUB_STATE/log"
+case "$1 ${2:-}" in
+  "compose version") echo "Docker Compose version v2-test" ;;
+  "compose up")
+    acct=no; [[ -f "$STUB_STATE/account" ]] && acct=yes
+    echo "UP profiles=$(grep -E '^COMPOSE_PROFILES=' .env | cut -d= -f2) account=$acct image=$(grep -E '^POSTIZ_IMAGE=' .env | cut -d= -f2)" >> "$STUB_STATE/events"
+    touch "$STUB_STATE/started" ;;
+  "compose "*) : ;;
+  "inspect -f")
+    case "$3" in
+      *Health*) echo healthy ;;
+      *Config.Image*) echo postgres:17-alpine ;;
+      *) if [[ -f "$STUB_STATE/started" ]]; then echo running; else exit 1; fi ;;
+    esac ;;
+  "exec temporal") echo "worker@test-host" ;;
+  "exec postiz-postgres") printf -- '-- fake dump\n--\n-- PostgreSQL database dump complete\n--\n' ;;
+  "run --rm") tar -cf - -T /dev/null ;;
+esac
