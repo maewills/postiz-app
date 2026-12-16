@@ -197,7 +197,7 @@ docker compose up -d --remove-orphans
 
 ok=0
 for _ in $(seq 1 30); do
-  if curl -fsS -o /dev/null --max-time 10 "$URL/auth/login"; then ok=1; break; fi
+  if curl -fs -o /dev/null --max-time 10 "$URL/auth/login"; then ok=1; break; fi
   sleep 10
 done
 if (( ! ok )); then
