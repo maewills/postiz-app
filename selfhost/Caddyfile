@@ -1,0 +1,9 @@
+# Automatic HTTPS for Postiz (Let's Encrypt). The domain comes from
+# POSTIZ_DOMAIN in .env, e.g. postiz.203-0-113-7.sslip.io or postiz.you.com
+{$POSTIZ_DOMAIN} {
+	encode gzip
+	request_body {
+		max_size 2GB
+	}
+	reverse_proxy postiz:5000
+}

@@ -1,7 +1,7 @@
 # Postiz self-hosted stack — free, no paid plan, every feature unlocked.
 #
-# Usage:   ./setup.sh            (creates .env with random secrets)
-#          docker compose up -d  (first start takes ~2 minutes)
+# Cloud server: sudo bash install.sh   (does everything below + HTTPS)
+# By hand:      ./setup.sh && docker compose up -d   (first start ~2 minutes)
 #
 # All settings live in .env — you should never need to edit this file.
 # Billing stays off because STRIPE_* keys are left empty, which makes every
@@ -139,8 +139,28 @@ services:
     ports:
       - '127.0.0.1:8080:8080'
 
+  # Free automatic HTTPS (Let's Encrypt) on a server with ports 80/443 open.
+  # Enabled by COMPOSE_PROFILES=caddy in .env (install.sh sets this up).
+  caddy:
+    <<: *restart
+    image: caddy:2
+    container_name: postiz-caddy
+    profiles: [caddy]
+    environment:
+      - POSTIZ_DOMAIN=${POSTIZ_DOMAIN:-}
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [postiz]
+    depends_on: [postiz]
+
   # Optional free public HTTPS URL via Cloudflare Tunnel.
-  # Set CLOUDFLARE_TUNNEL_TOKEN in .env, then: docker compose --profile tunnel up -d
+  # Set CLOUDFLARE_TUNNEL_TOKEN and COMPOSE_PROFILES=tunnel in .env.
   cloudflared:
     <<: *restart
     image: cloudflare/cloudflared:latest
@@ -159,6 +179,8 @@ volumes:
   postiz-redis:
   temporal-elasticsearch:
   temporal-postgresql:
+  caddy-data:
+  caddy-config:
 
 networks:
   postiz:
