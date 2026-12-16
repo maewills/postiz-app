@@ -18,7 +18,8 @@
 #   --repo URL --branch NAME      where to get this kit (default: maewills/postiz-app main)
 #   --dir PATH                    install folder (default /opt/postiz)
 #
-# Safe to run again: it updates the code and keeps your data and passwords.
+# Safe to run again: it updates the code and keeps your data, passwords,
+# address and HTTPS mode (to leave a tunnel, empty CLOUDFLARE_TUNNEL_TOKEN in .env).
 set -euo pipefail
 
 REPO="https://github.com/maewills/postiz-app.git"
@@ -112,6 +113,12 @@ chmod 700 "$DIR"
 cd "$DIR/selfhost"
 
 # ---------------------------------------------------------------- address
+# On an update, keep the saved address and HTTPS mode unless options say otherwise.
+env_get() { grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2-; }
+if [[ -f .env ]]; then
+  [[ -z "$DOMAIN" ]] && DOMAIN="$(env_get POSTIZ_DOMAIN)"
+  [[ -z "$TUNNEL_TOKEN" ]] && TUNNEL_TOKEN="$(env_get CLOUDFLARE_TUNNEL_TOKEN)"
+fi
 MODE=caddy
 [[ -n "$TUNNEL_TOKEN" ]] && MODE=tunnel
 if [[ $MODE == caddy && -z "$DOMAIN" ]]; then
