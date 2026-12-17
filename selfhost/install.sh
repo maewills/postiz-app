@@ -16,8 +16,8 @@ Install or update Postiz on this server.
                                   pointing at this server (required the first time)
   --email you@example.com         your login (asked for if missing)
   --tunnel-token TOKEN            Cloudflare Tunnel instead of opening ports 80/443
-  --image IMAGE                   run another Postiz build, e.g. your fork's
-                                  ghcr.io/maewills/postiz-app:latest
+  --image IMAGE                   run another Postiz build, e.g. your patched
+                                  ghcr.io/maewills/postiz-app:v2.26.4-selfhost
   --no-harden                     leave SSH and automatic updates alone
   --skip-dns-check                don't verify the domain points at this server
   --repo URL --branch NAME        where to get this kit (default: maewills/postiz-app main)
