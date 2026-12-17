@@ -173,6 +173,7 @@ sudo postiz check
 ```bash
 sudo postiz status        # what's running
 sudo postiz check         # health, security and backup check
+sudo postiz why           # recent errors, e.g. why a channel would not connect
 sudo postiz logs          # live logs (Ctrl+C to stop)
 sudo postiz set KEY=VALUE # save a setting and apply it
 sudo postiz update        # update this kit + Postiz (backs up first)
@@ -180,6 +181,11 @@ sudo postiz backup        # back up right now
 sudo postiz backups       # see your backups
 sudo postiz help          # everything else
 ```
+
+`postiz why` and `postiz logs` hide secrets (everything secret in your
+settings, plus anything shaped like a key or token), so their output is safe
+to paste when asking for help. Raw `docker logs` output is not: social
+networks print your keys back in their error messages.
 
 The install folder `/opt/postiz` is readable by root only (it holds your
 secrets), so `cd /opt/postiz/selfhost` fails for a normal user. The `postiz`
