@@ -8,6 +8,10 @@ on:
 
 jobs:
   build:
+    # The original project's check of its own app code. This fork only keeps
+    # the self-host kit (selfhost/), which has its own tests, and its server
+    # runs the official release, so the check is skipped here.
+    if: github.repository_owner == 'gitroomhq'
     runs-on: ubuntu-latest
     
 
