@@ -39,6 +39,7 @@ DNS_CHECK=1
 # Tests point this at a scratch folder so nothing outside it is written.
 ROOT="${POSTIZ_TEST_ROOT:-}"
 
+ORIG_ARGS=("$@")
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --email) EMAIL="${2:?}"; shift 2 ;;
@@ -144,6 +145,12 @@ else
   git clone -q --depth 1 --branch "$BRANCH" "$REPO" "$DIR"
 fi
 chmod 700 "$DIR"
+# Continue with the installer that was just downloaded, not the copy that
+# started this run (which may be older and miss newer steps).
+if [[ -z "${POSTIZ_INSTALLER_CURRENT:-}" ]]; then
+  export POSTIZ_INSTALLER_CURRENT=1
+  exec bash "$DIR/selfhost/install.sh" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+fi
 cd "$DIR/selfhost"
 
 # ---------------------------------------------------------------- address

@@ -157,6 +157,21 @@ install; t "hand-edited kit file: stops with a clear message" has "$OUT" "edited
 git -C "$DIR" checkout -q -- .
 install --domain x.1-2-3-4.sslip.io; t "cannot switch to a shared address later" has "$OUT" "shared address"
 
+new_box oldcopy
+install --domain postiz.example.com --email me@example.com
+rm -f "$BOX/root/usr/local/bin/postiz"
+# The copy on the server is an older installer that stops right after
+# downloading; the downloaded one must take over within the same run.
+old="$BOX/old-install.sh"
+sed '/^cd "\$DIR\/selfhost"$/,$d' "$KIT/install.sh" | sed '/POSTIZ_INSTALLER_CURRENT/,/^fi$/d' > "$old"
+echo 'echo OLD-INSTALLER-CONTINUED; exit 0' >> "$old"
+PATH="$STUBS:$REAL_PATH" STUB_STATE="$BOX/state" POSTIZ_TEST_ROOT="$BOX/root" BACKUP_DIR="$BOX/backups" \
+  PUBLIC_WAIT_TRIES=2 PUBLIC_WAIT_SLEEP=0 DB_WAIT_SLEEP=0 bash "$old" --repo "$REPO" --dir "$DIR" > "$OUT" 2>&1 </dev/null
+t "sanity: an installer without the hand-over stops early" has "$OUT" "OLD-INSTALLER-CONTINUED"
+t "update hands over to the downloaded installer in one run" install
+t "one run installs the newest steps (postiz command)" test -x "$BOX/root/usr/local/bin/postiz"
+t "hand-over keeps the options" bash -c "$(declare -f install); STUBS='$STUBS' REAL_PATH='$REAL_PATH' BOX='$BOX' KIT='$KIT' REPO='$REPO' DIR='$DIR' OUT='$OUT' install --image ghcr.io/me/x:v9 && grep -q '^POSTIZ_IMAGE=ghcr.io/me/x:v9$' '$ENVF'"
+
 new_box stopped
 install --domain postiz.example.com --email me@example.com
 rm -f "$BOX/state/started" "$BOX/backups"/*; : > "$BOX/state/events"
