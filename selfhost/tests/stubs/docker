@@ -4,6 +4,7 @@ echo "docker $*" >> "$STUB_STATE/log"
 case "$1 ${2:-}" in
   "compose version") echo "Docker Compose version v2-test" ;;
   "compose up")
+    if [[ "${*: -1}" == caddy ]]; then echo "$*" >> "$STUB_STATE/caddy"; exit 0; fi
     if [[ "${*: -1}" == postiz-postgres ]]; then
       echo "DBUP" >> "$STUB_STATE/events"
       [[ -n "${STUB_DB_BROKEN:-}" ]] || touch "$STUB_STATE/started"

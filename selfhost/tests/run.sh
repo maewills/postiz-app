@@ -111,9 +111,26 @@ t ".env is private (600)" test "$(stat -c %a "$ENVF")" = 600
 t "install folder is private (700)" test "$(stat -c %a "$DIR")" = 700
 t "login saved for root only" test "$(stat -c %a "$BOX/root/root/postiz-first-login.txt")" = 600
 t "printed password matches the one sent" bash -c "p=\$(sed -n 's/.*Password: *//p' '$OUT' | head -1); [[ \${#p} == 20 ]] && grep -qF \"\\\"password\\\":\\\"\$p\\\"\" '$BOX/state/register-body'"
+t "'postiz' command installed for everyone" test "$(stat -c %a "$BOX/root/usr/local/bin/postiz")" = 755
+t "'postiz' command points at the kit and asks for sudo" bash -c "grep -qF \"exec '$DIR/selfhost/postiz.sh'\" '$BOX/root/usr/local/bin/postiz' && grep -q 'exec sudo' '$BOX/root/usr/local/bin/postiz'"
+pz() { PATH="$STUBS:$REAL_PATH" STUB_STATE="$BOX/state" "$DIR/selfhost/postiz.sh" "$@"; }
+: > "$BOX/state/events"
+t "postiz set saves several settings" pz set LINKEDIN_CLIENT_ID=abc 'LINKEDIN_CLIENT_SECRET=x=y z'
+t "setting saved" has "$ENVF" "LINKEDIN_CLIENT_ID=abc"
+t "value with = and spaces saved exactly" has "$ENVF" "LINKEDIN_CLIENT_SECRET=x=y z"
+t "postiz set applies the change" test "$(events | wc -l)" = 1
+t "existing key is replaced, not duplicated" bash -c "$(declare -f pz); STUBS='$STUBS' REAL_PATH='$REAL_PATH' BOX='$BOX' DIR='$DIR' pz set LINKEDIN_CLIENT_ID=new >/dev/null && [[ \$(grep -c '^LINKEDIN_CLIENT_ID=' '$ENVF') == 1 ]] && grep -q '^LINKEDIN_CLIENT_ID=new$' '$ENVF'"
+t "postiz get reads it back" test "$(pz get LINKEDIN_CLIENT_ID)" = new
+t ".env stays private after set" test "$(stat -c %a "$ENVF")" = 600
+t "refuses to change installer-managed settings" fails pz set JWT_SECRET=oops
+t "refuses a bad setting name" fails pz set 'bad name=1'
+t "a typo saves nothing" bash -c "$(declare -f pz fails); STUBS='$STUBS' REAL_PATH='$REAL_PATH' BOX='$BOX' DIR='$DIR'; fails pz set GOOD_ONE=1 bad-key=2 && ! grep -q GOOD_ONE '$ENVF'"
+t "unknown command fails with help" fails pz frobnicate
+t "postiz help lists commands" bash -c "'$DIR/selfhost/postiz.sh' help | grep -q 'set KEY=VALUE'"
 t "nightly backup scheduled" has "$BOX/root/etc/cron.d/postiz-backup" "$DIR/selfhost/backup.sh"
 t "SSH passwords turned off (a key exists)" has "$BOX/root/etc/ssh/sshd_config.d/10-postiz-hardening.conf" "PasswordAuthentication no"
 t "opens only web ports in the firewall" bash -c "grep -c '^iptables -C INPUT' '$BOX/state/log' | grep -qx 3"
+t "fresh install: no extra Caddy restart" test ! -f "$BOX/state/caddy"
 t "reports the live address" has "$OUT" "Postiz is live:  https://postiz.example.com"
 
 # ------------------------------------------------------------------ install.sh: update
@@ -124,6 +141,7 @@ echo "LINKEDIN_CLIENT_ID=my-own-key" >> "$ENVF"
 : > "$BOX/state/events"; rm -f "$BOX/state/register-body"
 t "update succeeds with no options" install
 t "stays public during the update, no private phase" test "$(events | tr '\n' '|')" = "UP profiles=caddy account=yes image=|UP profiles=caddy account=yes image=|"
+t "Caddy recreated so an updated Caddyfile takes effect" has "$BOX/state/caddy" "--force-recreate --no-deps caddy"
 t "no second account is created" test ! -f "$BOX/state/register-body"
 t "secrets unchanged" test "$(grep -E '^(JWT_SECRET|POSTGRES_PASSWORD|TEMPORAL_DB_PASSWORD)=' "$ENVF")" = "$secrets"
 t "domain kept" has "$ENVF" "POSTIZ_DOMAIN=postiz.example.com"
@@ -161,6 +179,8 @@ new_box tunnel
 STUB_DNS=198.51.100.9 t "tunnel install succeeds without a DNS record here" install --domain postiz.example.com --email me@example.com --tunnel-token tok123
 t "tunnel profile used" test "$(events | tail -1)" = "UP profiles=tunnel account=yes image="
 t "tunnel token saved" has "$ENVF" "CLOUDFLARE_TUNNEL_TOKEN=tok123"
+install --domain postiz.example.com --tunnel-token tok123
+t "tunnel update: Caddy is not touched" test ! -f "$BOX/state/caddy"
 t "no firewall ports opened in tunnel mode" bash -c "! grep -q '^iptables' '$BOX/state/log'"
 
 new_box noharden
@@ -236,6 +256,35 @@ else
   "$REAL_DOCKER" stop postiz-postgres >/dev/null
   t "backup fails loudly when the database is down" bash -c "! PATH='$R/bin:$REAL_PATH' BACKUP_DIR='$R/backups' '$R/kit/backup.sh'"
   cleanup_real
+fi
+
+# ------------------------------------------------------------------ real Caddy routing
+echo "Caddyfile routing (real Caddy)"
+if [[ -z "$REAL_DOCKER" ]] || ! "$REAL_DOCKER" info >/dev/null 2>&1; then
+  echo "  (skipped: Docker is not running here)"
+else
+  C="$T/caddy"; mkdir -p "$C"; net="postiz-kit-test-$$"
+  # A stand-in for the Postiz container that answers with the path it was asked for.
+  printf ':5000 {\n\trespond "{uri}"\n}\n' > "$C/echo.Caddyfile"
+  cleanup_caddy() { "$REAL_DOCKER" rm -f "$net-app" "$net-edge" >/dev/null 2>&1; "$REAL_DOCKER" network rm "$net" >/dev/null 2>&1; }
+  cleanup_caddy
+  "$REAL_DOCKER" network create "$net" >/dev/null
+  "$REAL_DOCKER" run -d --name "$net-app" --network "$net" --network-alias postiz \
+    -v "$C/echo.Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2 >/dev/null
+  "$REAL_DOCKER" run -d --name "$net-edge" --network "$net" -e POSTIZ_DOMAIN=:8080 \
+    -v "$KIT/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2 >/dev/null
+  get() { "$REAL_DOCKER" exec "$net-edge" wget -qO- "http://127.0.0.1:8080$1" 2>/dev/null; }
+  for _ in $(seq 1 30); do [[ "$(get /ping)" == /ping ]] && break; sleep 1; done
+  route() { t "$1  ->  $2" test "$(get "$1")" = "$2"; }
+  route /auth/login /auth/login
+  route /api/mcp/some-key /api/mcp/some-key
+  route "/oauth/authorize?client_id=x" "/oauth/authorize?client_id=x"
+  route /mcp-oauth-dynamic /api/mcp-oauth-dynamic
+  route /.well-known/oauth-protected-resource/mcp-oauth-dynamic /api/.well-known/oauth-protected-resource/mcp-oauth-dynamic
+  route /.well-known/oauth-authorization-server/mcp-oauth-dynamic /api/.well-known/oauth-authorization-server/mcp-oauth-dynamic
+  route /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource
+  route /mcp-oauth-dynamic-other /mcp-oauth-dynamic-other
+  cleanup_caddy
 fi
 
 echo
