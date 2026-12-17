@@ -10,6 +10,8 @@ Usage: sudo postiz <command>
 
   status                 what's running
   check                  health, security and backup check
+  why [minutes]          recent errors, e.g. why a channel would not connect
+                         (last 30 minutes by default; safe to share)
   logs [service]         live logs (default: postiz; Ctrl+C to stop)
   restart                restart Postiz
   set KEY=VALUE ...      save settings (e.g. social app keys) and apply them
@@ -49,11 +51,60 @@ set_one() { # set_one KEY VALUE
   echo "  saved $k"
 }
 
+# Hide secrets in log output, so it is safe to paste into a chat or an issue.
+# Social networks echo keys back in their error messages ("Invalid
+# client_secret: abc..."), so this hides (1) every secret saved in .env,
+# wherever it appears, and (2) anything shaped like a secret or a token.
+redact() {
+  awk '
+    FNR == NR {
+      eq = index($0, "=")
+      if (eq > 1 && $0 !~ /^[ \t]*#/) {
+        k = substr($0, 1, eq - 1); v = substr($0, eq + 1)
+        gsub(/^["\047]|["\047]$/, "", v)
+        if (k ~ /SECRET|PASSWORD|TOKEN|KEY/ && length(v) >= 6) secret[++n] = v
+      }
+      next
+    }
+    {
+      for (i = 1; i <= n; i++) {
+        out = ""; len = length(secret[i])
+        while ((at = index($0, secret[i])) > 0) {
+          out = out substr($0, 1, at - 1) "[hidden]"
+          $0 = substr($0, at + len)
+        }
+        $0 = out $0
+      }
+      print; fflush()
+    }
+  ' "$([[ -f .env ]] && echo .env || echo /dev/null)" - |
+  sed -u -E \
+    -e 's/([A-Za-z_-]*(secret|token|password|passwd|api[_-]?key)[A-Za-z_-]*["\x27\\]*[[:space:]]*[:=][[:space:]]*["\x27\\]*)(Bearer[[:space:]]+)?[^][:space:]"\x27\\&,;}]+/\1[hidden]/Ig' \
+    -e 's/(Bearer|Basic)[[:space:]]+[^[:space:]"\x27\\,;]+/\1 [hidden]/Ig' \
+    -e 's/([?&]code=)[^&[:space:]"\x27\\]+/\1[hidden]/Ig' \
+    -e 's/eyJ[A-Za-z0-9_.-]{10,}/[hidden]/g' \
+    -e 's/\b[0-9a-fA-F]{24,}\b/[hidden]/g' \
+    -e 's/[A-Za-z0-9_-]{32,}/[hidden]/g'
+}
+
 cmd="${1:-help}"; [[ $# -gt 0 ]] && shift
 case "$cmd" in
   status|ps) docker compose ps ;;
   check) ./check.sh "$@" ;;
-  logs) docker compose logs -f --tail 100 "${1:-postiz}" ;;
+  why)
+    mins="${1:-30}"
+    [[ "$mins" =~ ^[0-9]+$ ]] || { echo "Usage: sudo postiz why [minutes]" >&2; exit 1; }
+    found="$(docker compose logs --no-color --since "${mins}m" postiz 2>&1 |
+      { grep -iE 'fail|error|exception|invalid|denied|unauthori[sz]ed|refused|expired' || true; } |
+      redact | tail -n 40)"
+    if [[ -n "$found" ]]; then
+      printf '%s\n' "$found"
+      echo; echo "(Secrets are hidden. This is safe to share.)"
+    else
+      echo "No errors in the last $mins minutes. Try the action again, then run this straight after."
+    fi
+    ;;
+  logs) docker compose logs -f --no-color --tail 100 "${1:-postiz}" 2>&1 | redact ;;
   restart) docker compose restart postiz ;;
   set)
     need_env

@@ -126,6 +126,27 @@ t "refuses to change installer-managed settings" fails pz set JWT_SECRET=oops
 t "refuses a bad setting name" fails pz set 'bad name=1'
 t "a typo saves nothing" bash -c "$(declare -f pz fails); STUBS='$STUBS' REAL_PATH='$REAL_PATH' BOX='$BOX' DIR='$DIR'; fails pz set GOOD_ONE=1 bad-key=2 && ! grep -q GOOD_ONE '$ENVF'"
 t "unknown command fails with help" fails pz frobnicate
+pz set THREADS_APP_SECRET=s3cr3t-in-env 'ODD_KEY=p@ss w/ord&more' >/dev/null
+cat > "$BOX/state/logs" <<'LOGS'
+postiz | Authentication failed for threads: ApplicationFailure: {"error":{"message":"Invalid client_secret: e1384afed2509630aaaabbbbccccdddd","type":"OAuthException"}}
+postiz | POST https://graph.threads.net/oauth/access_token?client_id=123456&client_secret=abcdef12&code=AQBx-zz_9 failed
+postiz | Error: bad header Authorization: Bearer tok_live_short1
+postiz | Error: {"access_token":"EAAGm0PX4ZCpsBAKZCshortish","refresh_token": "r-1"}
+postiz | error jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl rejected
+postiz | Error: provider said s3cr3t-in-env is wrong, also p@ss w/ord&more
+postiz | Error: raw token Zx9Qw8Er7Ty6Ui5Op4As3Df2Gh1Jk0LzXcVbNm
+postiz | info everything is fine here
+LOGS
+pz why > "$BOX/why" 2>&1 || true
+t "postiz why shows the error and its type" bash -c "grep -q 'Authentication failed for threads' '$BOX/why' && grep -q OAuthException '$BOX/why' && grep -q 'Invalid client_secret' '$BOX/why'"
+t "postiz why leaves out ordinary lines" bash -c "! grep -q 'everything is fine' '$BOX/why'"
+for leak in e1384afed2509630aaaabbbbccccdddd abcdef12 AQBx-zz_9 tok_live_short1 EAAGm0PX4ZCpsBAKZCshortish r-1 eyJhbGci c2lnbmF0dXJl s3cr3t-in-env 'p@ss w/ord&more' Zx9Qw8Er7Ty6Ui5Op4As3Df2Gh1Jk0LzXcVbNm; do
+  t "postiz why hides '$leak'" bash -c "! grep -qF -- \"\$1\" '$BOX/why'" _ "$leak"
+done
+t "postiz why keeps non-secret ids" has "$BOX/why" "client_id=123456"
+t "postiz logs hides secrets too" bash -c "$(declare -f pz); STUBS='$STUBS' REAL_PATH='$REAL_PATH' BOX='$BOX' DIR='$DIR'; out=\$(pz logs); grep -q 'everything is fine' <<<\"\$out\" && ! grep -qE 'e1384afed|s3cr3t-in-env|abcdef12' <<<\"\$out\""
+t "postiz why says so when there is nothing" bash -c "$(declare -f pz); STUBS='$STUBS' REAL_PATH='$REAL_PATH' BOX='$BOX' DIR='$DIR'; : > '$BOX/state/logs'; pz why 5 | grep -q 'No errors in the last 5 minutes'"
+t "postiz why refuses a bad time" fails pz why soon
 t "postiz help lists commands" bash -c "'$DIR/selfhost/postiz.sh' help | grep -q 'set KEY=VALUE'"
 t "nightly backup scheduled" has "$BOX/root/etc/cron.d/postiz-backup" "$DIR/selfhost/backup.sh"
 t "SSH passwords turned off (a key exists)" has "$BOX/root/etc/ssh/sshd_config.d/10-postiz-hardening.conf" "PasswordAuthentication no"
