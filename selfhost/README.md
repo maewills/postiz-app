@@ -231,15 +231,44 @@ Postiz's backend can occasionally hang while starting
 (upstream issue gitroomhq/postiz-app#2026). The container's health check
 notices this and restarts the backend automatically within about 3 minutes.
 
-## Run your fork's own code (optional)
+## Personal LinkedIn without LinkedIn's approval
 
-By default you run the official Postiz image. To run the code in **your fork**:
+Official Postiz asks LinkedIn for company-page permissions even when you only
+connect your personal profile. LinkedIn grants those only to apps approved for
+its **Advertising API** (needs a verified Company Page and a review), and
+otherwise answers `unauthorized_scope_error`.
+
+You have two ways out:
+
+| | What you do | Trade-off |
+| --- | --- | --- |
+| **A. Get approved** | In your LinkedIn app add the product **Advertising API** and wait for review | No changes to Postiz. Needs a Company Page; approval can take days or be refused |
+| **B. Patched build** | Run the same Postiz release with one small patch that asks only for personal permissions | Works at once with **Share on LinkedIn** + **Sign In with LinkedIn using OpenID Connect**. You run your own image, and rebuild it when you update Postiz. Company pages and @-mentioning companies stay unavailable |
+
+For **B**:
 
 1. GitHub → **Actions → Build my Postiz image → Run workflow** (about 20
-   minutes; free for public repos). Run it again whenever you change the code.
-2. Your profile → **Packages → postiz-app → Package settings → Change
-   visibility → Public**. The image has no secrets in it.
-3. On the server: `sudo postiz update --image ghcr.io/maewills/postiz-app:latest`
+   minutes). It builds the official release pinned in `docker-compose.yml`
+   plus the patches in [`patches/`](patches/).
+2. Your GitHub profile → **Packages → postiz-app → Package settings → Change
+   visibility → Public**, once. The image has no secrets in it.
+3. On the server:
+
+   ```bash
+   sudo postiz update --image ghcr.io/maewills/postiz-app:v2.26.4-selfhost
+   sudo postiz set LINKEDIN_PERSONAL_ONLY=true
+   ```
+
+4. In Postiz, **Add channel → LinkedIn** (not "LinkedIn Page").
+
+Later, to update Postiz: change the version in `docker-compose.yml`, run the
+workflow again, then `sudo postiz update --image …:<new version>-selfhost`. If
+a patch no longer fits the new release the workflow stops and says so, rather
+than building something broken.
+
+> This fork's own app code is older than the pinned release. Never build an
+> image from it and run that against your data: an older Postiz on a newer
+> database loses data. The workflow always builds from the official release.
 
 ## Oracle keeps it free: good to know
 
@@ -288,6 +317,7 @@ that sign-up is closed.
 | `postiz.sh` | The `postiz` command: everyday tasks without entering the folder |
 | `backup.sh` | Nightly backup, `restore`, `list` |
 | `check.sh` | Health, security and backup check |
+| `patches/` | Small changes applied on top of the official release by "Build my Postiz image" |
 | `tests/run.sh` | Automated tests for this kit (`sudo bash selfhost/tests/run.sh`) |
 | `healthcheck.sh` | Auto-restarts the backend if it hangs |
 | `Caddyfile` | HTTPS, security headers, MCP sign-in routes |

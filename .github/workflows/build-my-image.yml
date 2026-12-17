@@ -1,16 +1,22 @@
 ---
-# Builds THIS repository's code into a Docker image on your own GitHub
-# Container Registry: ghcr.io/<your-github-name>/postiz-app
-# Free for public repositories. Runs only by hand, from the Actions tab
-# ("Build my Postiz image" > Run workflow): the self-host kit runs the
-# official Postiz image by default, so you need this only after you change
-# Postiz's own code in this fork.
+# Builds your own Postiz image: the official release pinned in
+# selfhost/docker-compose.yml, plus the small patches in selfhost/patches/.
+# Published to ghcr.io/<your-github-name>/postiz-app:<version>-selfhost
 #
-# Use it from selfhost/.env:  POSTIZ_IMAGE=ghcr.io/<your-github-name>/postiz-app:latest
+# It builds from the official release, NOT from this fork's own app code,
+# which is older: running older code against a newer database loses data.
+#
+# Runs only by hand: Actions tab > "Build my Postiz image" > Run workflow.
+# About 20 minutes; free for public repositories.
 name: 'Build my Postiz image'
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Postiz release to build (empty = the one pinned in selfhost/docker-compose.yml)'
+        required: false
+        default: ''
 
 concurrency:
   group: build-my-image
@@ -32,12 +38,39 @@ jobs:
           - runner: ubuntu-24.04-arm
             arch: arm64
     runs-on: ${{ matrix.runner }}
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - name: This repository (for the patches)
+        uses: actions/checkout@v4
+        with:
+          path: kit
 
-      - name: Image name (lowercase)
-        id: img
-        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      - name: Which release
+        id: ver
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          v="$INPUT_VERSION"
+          [ -n "$v" ] || v="$(sed -n 's#.*ghcr.io/gitroomhq/postiz-app:\(v[0-9][0-9.]*\).*#\1#p' kit/selfhost/docker-compose.yml | head -1)"
+          echo "$v" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "Bad version: '$v'"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Official Postiz ${{ steps.ver.outputs.version }}
+        uses: actions/checkout@v4
+        with:
+          repository: gitroomhq/postiz-app
+          ref: ${{ steps.ver.outputs.version }}
+          path: src
+
+      - name: Apply patches
+        run: |
+          cd src
+          for p in ../kit/selfhost/patches/*.patch; do
+            echo "Applying $p"
+            git apply --verbose "$p"
+          done
 
       - uses: docker/setup-buildx-action@v3
 
@@ -50,14 +83,14 @@ jobs:
       - name: Build and push ${{ matrix.arch }}
         uses: docker/build-push-action@v6
         with:
-          context: .
-          file: Dockerfile.dev
+          context: src
+          file: src/Dockerfile.dev
           platforms: linux/${{ matrix.arch }}
-          build-args: NEXT_PUBLIC_VERSION=${{ github.sha }}
+          build-args: NEXT_PUBLIC_VERSION=${{ steps.ver.outputs.version }}
           push: true
           provenance: false
           sbom: false
-          tags: ${{ steps.img.outputs.name }}:${{ github.sha }}-${{ matrix.arch }}
+          tags: ${{ steps.ver.outputs.name }}:${{ steps.ver.outputs.version }}-selfhost-${{ matrix.arch }}
           cache-from: type=gha,scope=${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
 
@@ -71,12 +104,11 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
-      - name: Publish multi-arch :latest and :<sha>
+      - name: Publish multi-arch image
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
-          IMG="ghcr.io/${GITHUB_REPOSITORY,,}"
-          for TAG in "$GITHUB_SHA" latest; do
-            docker buildx imagetools create -t "$IMG:$TAG" \
-              "$IMG:$GITHUB_SHA-amd64" "$IMG:$GITHUB_SHA-arm64"
-          done
-          docker buildx imagetools inspect "$IMG:latest"
-          echo "### Image ready: \`$IMG:latest\`" >> "$GITHUB_STEP_SUMMARY"
+          IMG="ghcr.io/${GITHUB_REPOSITORY,,}:$VERSION-selfhost"
+          docker buildx imagetools create -t "$IMG" "$IMG-amd64" "$IMG-arm64"
+          docker buildx imagetools inspect "$IMG"
+          echo "### Image ready: \`$IMG\`" >> "$GITHUB_STEP_SUMMARY"

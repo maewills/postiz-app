@@ -1,0 +1,91 @@
+diff --git a/libraries/nestjs-libraries/src/integrations/social/linkedin.provider.ts b/libraries/nestjs-libraries/src/integrations/social/linkedin.provider.ts
+index bca3c94..5a45fb3 100644
+--- a/libraries/nestjs-libraries/src/integrations/social/linkedin.provider.ts
++++ b/libraries/nestjs-libraries/src/integrations/social/linkedin.provider.ts
+@@ -67,15 +67,23 @@ export class LinkedinProvider extends SocialAbstract implements SocialProvider {
+   oneTimeToken = true;
+ 
+   isBetweenSteps = false;
+-  scopes = [
+-    'openid',
+-    'profile',
+-    'w_member_social',
+-    'r_basicprofile',
+-    'rw_organization_admin',
+-    'w_organization_social',
+-    'r_organization_social',
+-  ];
++  // LINKEDIN_PERSONAL_ONLY=true: ask only for what posting to your own
++  // profile needs ("Share on LinkedIn" + "Sign In with LinkedIn using OpenID
++  // Connect"). The organization scopes need LinkedIn's Advertising or
++  // Community Management API approval. LinkedIn pages (linkedin-page) keep
++  // the full list.
++  scopes =
++    process.env.LINKEDIN_PERSONAL_ONLY === 'true'
++      ? ['openid', 'profile', 'w_member_social']
++      : [
++          'openid',
++          'profile',
++          'w_member_social',
++          'r_basicprofile',
++          'rw_organization_admin',
++          'w_organization_social',
++          'r_organization_social',
++        ];
+   override maxConcurrentJob = 8; // LinkedIn limits are daily budgets
+   refreshWait = true;
+   refreshRepeat = true;
+@@ -153,13 +161,7 @@ export class LinkedinProvider extends SocialAbstract implements SocialProvider {
+       })
+     ).json();
+ 
+-    const { vanityName } = await (
+-      await fetch('https://api.linkedin.com/v2/me', {
+-        headers: {
+-          Authorization: `Bearer ${accessToken}`,
+-        },
+-      })
+-    ).json();
++    const vanityName = await this.vanityName(accessToken);
+ 
+     const {
+       name,
+@@ -184,6 +186,23 @@ export class LinkedinProvider extends SocialAbstract implements SocialProvider {
+     };
+   }
+ 
++  // /v2/me needs r_basicprofile, which a personal-only token does not have
++  private async vanityName(accessToken: string): Promise<string> {
++    if (process.env.LINKEDIN_PERSONAL_ONLY === 'true') {
++      return '';
++    }
++
++    const { vanityName } = await (
++      await fetch('https://api.linkedin.com/v2/me', {
++        headers: {
++          Authorization: `Bearer ${accessToken}`,
++        },
++      })
++    ).json();
++
++    return vanityName;
++  }
++
+   async generateAuthUrl() {
+     const state = makeSecureId(6);
+     const codeVerifier = makeSecureId(30);
+@@ -245,13 +264,7 @@ export class LinkedinProvider extends SocialAbstract implements SocialProvider {
+       })
+     ).json();
+ 
+-    const { vanityName } = await (
+-      await fetch('https://api.linkedin.com/v2/me', {
+-        headers: {
+-          Authorization: `Bearer ${accessToken}`,
+-        },
+-      })
+-    ).json();
++    const vanityName = await this.vanityName(accessToken);
+ 
+     return {
+       id,
