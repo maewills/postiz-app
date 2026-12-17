@@ -1,7 +1,8 @@
 ---
 # Tests the self-host kit (selfhost/) whenever it changes: lints the scripts,
-# runs the installer against fake system commands, and does a real backup
-# and restore against a throwaway Postgres container.
+# runs the installer against fake system commands, does a real backup and
+# restore against a throwaway Postgres container, and tests the patches in
+# selfhost/patches against the pinned Postiz release.
 name: 'Self-host kit tests'
 
 on:
@@ -19,7 +20,7 @@ jobs:
   test:
     if: github.repository_owner != 'gitroomhq'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Lint scripts
@@ -34,6 +35,16 @@ jobs:
         run: |
           v="$(sed -n 's#.*ghcr.io/gitroomhq/postiz-app:\(v[0-9][0-9.]*\).*#\1#p' selfhost/docker-compose.yml | head -1)"
           git clone -q --depth 1 --branch "$v" https://github.com/gitroomhq/postiz-app.git /tmp/postiz-src
-          for p in selfhost/patches/*.patch; do git -C /tmp/postiz-src apply --check --verbose "$PWD/$p"; done
+          # one after the other, the way the image build applies them
+          for p in selfhost/patches/*.patch; do git -C /tmp/postiz-src apply --verbose "$PWD/$p"; done
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Patch tests (patched Postiz code, Meta's answers faked)
+        run: |
+          corepack enable
+          (cd /tmp/postiz-src && pnpm install --frozen-lockfile --ignore-scripts \
+            && npx prisma generate --schema libraries/nestjs-libraries/src/database/prisma/schema.prisma >/dev/null)
+          selfhost/patches/tests/run.sh /tmp/postiz-src
       - name: Run tests
         run: sudo bash selfhost/tests/run.sh

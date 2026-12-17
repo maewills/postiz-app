@@ -120,7 +120,10 @@ your terminal history, leave the value off (`sudo postiz set
 LINKEDIN_CLIENT_SECRET`) and it asks for it. The setting names are listed in
 [`.env.example`](.env.example).
 
-Platform-by-platform guides: https://docs.postiz.com/providers
+Platform-by-platform guides: https://docs.postiz.com/providers. Two cases
+need more than the official guide: [Instagram with a Meta app created since
+late 2026](#instagram-with-a-new-meta-app-unified-login) and [personal
+LinkedIn](#personal-linkedin-without-linkedins-approval).
 
 ## 4. Connect Postiz to Claude (optional)
 
@@ -236,6 +239,54 @@ copy the ones you use into the new `.env`.
 Postiz's backend can occasionally hang while starting
 (upstream issue gitroomhq/postiz-app#2026). The container's health check
 notices this and restarts the backend automatically within about 3 minutes.
+
+## Instagram with a new Meta app (Unified login)
+
+Meta apps created since late 2026 no longer offer **API setup with Instagram
+login**. The Instagram use case shows **API setup with Unified login**
+instead, the app has no separate Instagram app ID, and official Postiz cannot
+connect: "Instagram (Standalone)" answers `Invalid platform app` and
+"Instagram (Facebook Business)" answers `Invalid Scopes`
+([upstream issue 2350](https://github.com/gitroomhq/postiz-app/issues/2350)).
+An app created before that still works the official way and needs none of
+this.
+
+The patched build ([how to build it](#personal-linkedin-without-linkedins-approval), steps 1 to 3) adds
+Unified login to **Instagram (Facebook Business)**. Your Instagram accounts
+must be Business or Creator accounts in a Meta business portfolio. No
+Facebook page is needed.
+
+1. In the Meta app: **Use cases → Instagram → API setup with Unified login**,
+   and select your business portfolio.
+2. **Facebook Login for Business → Configurations → Create configuration**:
+   - Login variation: **General**
+   - Access token: **System-user access token**, expiry **Never**
+   - Assets: **Instagram accounts**
+   - Permissions: `instagram_basic`, `instagram_content_publish`,
+     `instagram_manage_comments`, `instagram_manage_insights` (the first two
+     are required; without the others comments and analytics stay empty)
+
+   Save and copy the **Configuration ID**.
+3. **Facebook Login for Business → Settings → Valid OAuth Redirect URIs**: add
+   `https://YOUR-POSTIZ-ADDRESS/integrations/social/instagram`
+4. On the server (the App ID and App secret are under **App settings →
+   Basic**):
+
+   ```bash
+   sudo postiz set FACEBOOK_APP_ID=123456 INSTAGRAM_CONFIG_ID=987654
+   sudo postiz set FACEBOOK_APP_SECRET
+   ```
+
+5. In Postiz: **Add channel → Instagram (Facebook Business)**, pick the
+   account in Meta's dialog, then pick it in Postiz. Repeat for each account.
+
+While the Meta app is unpublished, only people with a role on the app can
+connect, which is all you need for your own accounts. If it fails, `sudo
+postiz why` shows Meta's reason.
+
+How it is tested: the patch is type-checked and tested against the pinned
+Postiz release with Meta's answers simulated
+([`patches/tests/`](patches/tests/)). Meta's side cannot be run in a test.
 
 ## Personal LinkedIn without LinkedIn's approval
 

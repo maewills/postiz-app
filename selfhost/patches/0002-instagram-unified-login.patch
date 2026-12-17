@@ -1,0 +1,271 @@
+diff --git a/.env.example b/.env.example
+index f5028a1..e381e26 100644
+--- a/.env.example
++++ b/.env.example
+@@ -137,6 +137,10 @@ THREADS_APP_ID=""
+ THREADS_APP_SECRET=""
+ FACEBOOK_APP_ID=""
+ FACEBOOK_APP_SECRET=""
++# Meta apps created since late 2026 only offer "API setup with Unified login":
++# put the Facebook Login for Business configuration id here and Instagram
++# (Facebook Business) signs in with it. Leave empty for older apps.
++INSTAGRAM_CONFIG_ID=""
+ # Automations (reply to comments and send private messages): turns them on and
+ # is the verify token of the Meta webhooks, callback /public/automations/<platform>
+ # (facebook for pages, instagram for both Instagram logins, which share one
+diff --git a/libraries/nestjs-libraries/src/integrations/social/instagram.provider.ts b/libraries/nestjs-libraries/src/integrations/social/instagram.provider.ts
+index 769e3b7..917862f 100644
+--- a/libraries/nestjs-libraries/src/integrations/social/instagram.provider.ts
++++ b/libraries/nestjs-libraries/src/integrations/social/instagram.provider.ts
+@@ -494,8 +494,208 @@ export class InstagramProvider
+     };
+   }
+ 
++  // INSTAGRAM_CONFIG_ID: Meta's "Unified login". Meta apps created since
++  // late 2026 no longer get "API setup with Instagram login", and their login
++  // dialog rejects a scope list ("Invalid Scopes"). They sign in with a
++  // Facebook Login for Business configuration instead: its id replaces the
++  // scopes, the token belongs to the business portfolio (usually a system
++  // user that never expires) and the Instagram accounts come from the
++  // portfolio, with no Facebook page needed. Unset: nothing changes.
++  private unifiedConfigId() {
++    return (process.env.INSTAGRAM_CONFIG_ID || '').trim();
++  }
++
++  // What a Unified login must grant to publish. Comments and insights are
++  // granted by the same configuration when it has them, a connect does not
++  // fail without them.
++  private unifiedScopes = ['instagram_basic', 'instagram_content_publish'];
++
++  private unifiedRedirectUri() {
++    return `${process.env.FRONTEND_URL}/integrations/social/instagram`;
++  }
++
++  // Meta answers 200 or 400 with { error: { message } }: surface the message,
++  // never the request (it carries the app secret or the token).
++  private async unifiedGet(path: string, query: Record<string, string>) {
++    const url =
++      path.indexOf('https://') === 0
++        ? path
++        : `https://graph.facebook.com/${META_GRAPH_API_VERSION}/${path}?${new URLSearchParams(
++            query
++          ).toString()}`;
++    const body = await (await fetch(url, { signal: AbortSignal.timeout(30000) }))
++      .json()
++      .catch(() => ({}));
++    if (body?.error) {
++      throw new Error(
++        `Instagram (Unified login): ${
++          body.error.error_user_msg || body.error.message || 'request failed'
++        }`
++      );
++    }
++    return body;
++  }
++
++  private async unifiedList(path: string, query: Record<string, string>) {
++    const all: any[] = [];
++    let next: string | undefined = path;
++    // 20 pages of 100 is far beyond any portfolio, and stops a paging loop
++    for (let page = 0; next && page < 20; page++) {
++      const body: any = await this.unifiedGet(next, { ...query, limit: '100' });
++      all.push(...(body?.data || []));
++      const after: string | undefined = body?.paging?.next;
++      // only follow Meta's own paging links
++      next =
++        after && after.indexOf('https://graph.facebook.com/') === 0
++          ? after
++          : undefined;
++    }
++    return all;
++  }
++
++  private async unifiedAuthenticate(code: string) {
++    const exchanged = await this.unifiedGet('oauth/access_token', {
++      client_id: process.env.FACEBOOK_APP_ID!,
++      client_secret: process.env.FACEBOOK_APP_SECRET!,
++      redirect_uri: this.unifiedRedirectUri(),
++      code,
++    });
++    let accessToken: string = exchanged?.access_token;
++    if (!accessToken) {
++      throw new Error('Instagram (Unified login): Meta returned no access token');
++    }
++
++    const debug = async (token: string) =>
++      (
++        await this.unifiedGet('debug_token', {
++          input_token: token,
++          access_token: `${process.env.FACEBOOK_APP_ID}|${process.env.FACEBOOK_APP_SECRET}`,
++        })
++      )?.data || {};
++
++    let info = await debug(accessToken);
++    // A configuration set to a user access token gives a short-lived token:
++    // trade it for the 60 day one. A system-user token is kept as it is.
++    if (String(info.type || '').toUpperCase() === 'USER' && info.expires_at) {
++      const long = await this.unifiedGet('oauth/access_token', {
++        grant_type: 'fb_exchange_token',
++        client_id: process.env.FACEBOOK_APP_ID!,
++        client_secret: process.env.FACEBOOK_APP_SECRET!,
++        fb_exchange_token: accessToken,
++      }).catch(() => undefined);
++      if (long?.access_token) {
++        accessToken = long.access_token;
++        info = await debug(accessToken);
++      }
++    }
++
++    const permissions: string[] = (info.scopes || []).map((scope: any) =>
++      String(scope)
++    );
++    this.checkScopes(this.unifiedScopes, permissions);
++
++    // a system user has no picture and sometimes no name
++    const me = await this.unifiedGet('me', {
++      fields: 'id,name',
++      access_token: accessToken,
++    }).catch(() => ({} as any));
++    const id = String(me?.id || info.user_id || info.profile_id || '');
++    if (!id) {
++      throw new Error('Instagram (Unified login): could not read the login');
++    }
++
++    const now = dayjs().unix();
++    const expiresAt = Number(info.expires_at || 0);
++    return {
++      id,
++      name: me?.name || 'Instagram',
++      accessToken,
++      refreshToken: accessToken,
++      // expires_at 0: the token never expires
++      expiresIn:
++        expiresAt > now ? expiresAt - now : dayjs().add(10, 'years').unix() - now,
++      picture: '',
++      username: '',
++      scopes: permissions,
++    };
++  }
++
++  // The Instagram accounts the login can use. The documented list first; it
++  // can come back empty when the account sits in the same portfolio as the
++  // app, so the portfolio's own accounts and page-linked accounts follow.
++  private async unifiedAccounts(accessToken: string) {
++    const fields = 'id,username,name,profile_picture_url';
++    const found = new Map<string, any>();
++    const add = (account: any) => {
++      if (account?.id && !found.has(String(account.id))) {
++        found.set(String(account.id), account);
++      }
++    };
++    const quiet = async (path: string, query: Record<string, string>) =>
++      this.unifiedList(path, { ...query, access_token: accessToken }).catch(
++        (): any[] => []
++      );
++
++    (await quiet('me/assigned_instagram_accounts', { fields })).forEach(add);
++
++    if (!found.size) {
++      const businesses = await quiet('me/businesses', { fields: 'id' });
++      const debugged = await this.unifiedGet('debug_token', {
++        input_token: accessToken,
++        access_token: `${process.env.FACEBOOK_APP_ID}|${process.env.FACEBOOK_APP_SECRET}`,
++      }).catch(() => ({} as any));
++      const targets: string[] = (debugged?.data?.granular_scopes || []).flatMap(
++        (scope: any) => scope?.target_ids || []
++      );
++      for (const business of businesses) {
++        (
++          await quiet(`${business.id}/owned_instagram_accounts`, { fields })
++        ).forEach(add);
++        (
++          await quiet(`${business.id}/instagram_business_accounts`, { fields })
++        ).forEach(add);
++      }
++      // the accounts picked in the login dialog, read one by one
++      for (const target of [...new Set(targets.map(String))].slice(0, 50)) {
++        const account = await this.unifiedGet(target, {
++          fields,
++          access_token: accessToken,
++        }).catch(() => undefined);
++        // a page or portfolio id has no username: only Instagram accounts
++        if (account?.username) add(account);
++      }
++      (
++        await quiet('me/accounts', {
++          fields: `instagram_business_account{${fields}}`,
++        })
++      ).forEach((page: any) => add(page?.instagram_business_account));
++    }
++
++    return [...found.values()].map((account: any) => ({
++      // no Facebook page in this login: the account stands in for it
++      pageId: String(account.id),
++      id: String(account.id),
++      name: account.name || account.username || String(account.id),
++      picture: { data: { url: account.profile_picture_url || '' } },
++    }));
++  }
++
+   async generateAuthUrl() {
+     const state = makeSecureId(6);
++    if (this.unifiedConfigId()) {
++      return {
++        url:
++          `https://www.facebook.com/${META_GRAPH_API_VERSION}/dialog/oauth` +
++          `?client_id=${process.env.FACEBOOK_APP_ID}` +
++          `&redirect_uri=${encodeURIComponent(this.unifiedRedirectUri())}` +
++          `&state=${state}` +
++          `&config_id=${encodeURIComponent(this.unifiedConfigId())}` +
++          `&response_type=code` +
++          `&override_default_response_type=true`,
++        codeVerifier: makeSecureId(10),
++        state,
++      };
++    }
+     return {
+       url:
+         `https://www.facebook.com/${META_GRAPH_API_VERSION}/dialog/oauth` +
+@@ -518,6 +718,10 @@ export class InstagramProvider
+     codeVerifier: string;
+     refresh: string;
+   }) {
++    if (this.unifiedConfigId()) {
++      return this.unifiedAuthenticate(params.code);
++    }
++
+     const getAccessToken = await (
+       await fetch(
+         `https://graph.facebook.com/${META_GRAPH_API_VERSION}/oauth/access_token` +
+@@ -574,6 +778,9 @@ export class InstagramProvider
+   @DashboardFunction()
+   async pages(token: string) {
+     const [accessToken, userToken] = token.split('___');
++    if (this.unifiedConfigId()) {
++      return this.unifiedAccounts(accessToken);
++    }
+     const seenPageIds = new Set<string>();
+     const allFacebookPages: any[] = [];
+ 
+@@ -663,6 +870,21 @@ export class InstagramProvider
+     data: { pageId: string; id: string }
+   ) {
+     const [accessToken, userToken] = token.split('___');
++    // Unified login: no Facebook page stands between the login and the
++    // account, the login's own token publishes
++    if (this.unifiedConfigId() && (!data.pageId || data.pageId === data.id)) {
++      const account = await this.unifiedGet(String(data.id), {
++        fields: 'username,name,profile_picture_url',
++        access_token: accessToken,
++      });
++      return {
++        id: account.id,
++        name: account.name || account.username,
++        picture: account.profile_picture_url,
++        access_token: accessToken + '___' + accessToken,
++        username: account.username,
++      };
++    }
+     const { access_token, ...all } = await (
+       await fetch(
+         `https://graph.facebook.com/${META_GRAPH_API_VERSION}/${data.pageId}?fields=access_token,name,picture.type(large)&access_token=${accessToken}`
