@@ -136,7 +136,7 @@ if [[ -d "$DIR/.git" ]]; then
   if [[ -n "$(git -C "$DIR" status --porcelain --untracked-files=no)" ]]; then
     warn "These files in $DIR were edited by hand:"
     git -C "$DIR" status --short --untracked-files=no >&2
-    die "Updating would overwrite them. Put settings in selfhost/.env instead, undo the edits with: git -C $DIR checkout -- .   then run this again."
+    die "Updating would overwrite them. Put settings in selfhost/.env instead, undo the edits with: sudo git -C $DIR checkout -- .   then run this again."
   fi
   git -C "$DIR" fetch -q --depth 1 origin "$BRANCH"
   git -C "$DIR" checkout -q -B "$BRANCH" FETCH_HEAD
@@ -204,7 +204,7 @@ if (( UPDATE )); then
     done
   fi
   [[ "$(db_state)" == running ]] \
-    || die "Could not start the database to back it up, so nothing was changed. See: cd $DIR/selfhost && docker compose logs postiz-postgres"
+    || die "Could not start the database to back it up, so nothing was changed. See: sudo postiz logs postiz-postgres"
   ./backup.sh || die "Backup failed, so nothing was changed. Fix the error above and run this again."
 fi
 
@@ -225,6 +225,13 @@ fi
 if (( HAS_ACCOUNT )); then set_env COMPOSE_PROFILES "$MODE"; else set_env COMPOSE_PROFILES ""; fi
 chmod 600 .env
 
+# The `postiz` command (see postiz.sh): the install folder is root-only, so
+# this is how everyday commands are run without cd'ing into it.
+mkdir -p "$ROOT/usr/local/bin"
+printf '%s\n' '#!/bin/sh' '[ "$(id -u)" -eq 0 ] || exec sudo "$0" "$@"' "exec '$DIR/selfhost/postiz.sh' \"\$@\"" \
+  > "$ROOT/usr/local/bin/postiz"
+chmod 755 "$ROOT/usr/local/bin/postiz"
+
 # Nightly backup at 03:17, kept 14 days (see backup.sh).
 mkdir -p "$ROOT/etc/cron.d"
 printf '%s\n' "17 3 * * * root $DIR/selfhost/backup.sh >> /var/log/postiz-backup.log 2>&1" > "$ROOT/etc/cron.d/postiz-backup"
@@ -235,7 +242,7 @@ say "Starting Postiz (first start downloads ~3 GB, allow 3-5 minutes)"
 docker compose pull -q --ignore-pull-failures 2>/dev/null || true
 docker compose up -d
 if ! CHECK_TIMEOUT=600 ./check.sh >/dev/null; then
-  ./check.sh || die "Postiz did not start. See: cd $DIR/selfhost && docker compose logs postiz"
+  ./check.sh || die "Postiz did not start. See: sudo postiz logs"
 fi
 
 # ---------------------------------------------------------------- your account
@@ -318,4 +325,4 @@ echo
 echo "  Sign-up is closed to everyone else."
 echo "  Backups: every night into /var/backups/postiz (see README to copy them off the server)."
 echo "  Social app callback URLs:  $URL/integrations/social/<platform>"
-echo "  Settings: $DIR/selfhost/.env   Health check: cd $DIR/selfhost && ./check.sh"
+echo "  Everyday commands: sudo postiz help   (health check: sudo postiz check)"

@@ -112,9 +112,13 @@ https://YOUR-POSTIZ-ADDRESS/integrations/social/<platform>
 e.g. `…/integrations/social/linkedin`. Then add the keys to the server:
 
 ```bash
-sudo nano /opt/postiz/selfhost/.env       # paste e.g. LINKEDIN_CLIENT_ID=...
-cd /opt/postiz/selfhost && sudo docker compose up -d
+sudo postiz set LINKEDIN_CLIENT_ID=abc123 LINKEDIN_CLIENT_SECRET=xyz789
 ```
+
+That saves the keys and restarts Postiz with them. To keep a secret out of
+your terminal history, leave the value off (`sudo postiz set
+LINKEDIN_CLIENT_SECRET`) and it asks for it. The setting names are listed in
+[`.env.example`](.env.example).
 
 Platform-by-platform guides: https://docs.postiz.com/providers
 
@@ -161,23 +165,29 @@ Your secrets live only in `/opt/postiz/selfhost/.env` on your server.
 Run the health and security check any time:
 
 ```bash
-cd /opt/postiz/selfhost && sudo ./check.sh
+sudo postiz check
 ```
 
 ## Everyday commands (on the server)
 
 ```bash
-cd /opt/postiz/selfhost
-sudo docker compose ps                    # what's running
-sudo docker compose logs -f postiz        # live logs
-sudo bash install.sh                      # update this kit + Postiz (backs up first)
-sudo ./backup.sh                          # back up right now
-sudo ./backup.sh list                     # see your backups
+sudo postiz status        # what's running
+sudo postiz check         # health, security and backup check
+sudo postiz logs          # live logs (Ctrl+C to stop)
+sudo postiz set KEY=VALUE # save a setting and apply it
+sudo postiz update        # update this kit + Postiz (backs up first)
+sudo postiz backup        # back up right now
+sudo postiz backups       # see your backups
+sudo postiz help          # everything else
 ```
+
+The install folder `/opt/postiz` is readable by root only (it holds your
+secrets), so `cd /opt/postiz/selfhost` fails for a normal user. The `postiz`
+command is the way in.
 
 **Updating Postiz itself.** The version is pinned in `docker-compose.yml`
 (`ghcr.io/gitroomhq/postiz-app:vX.Y.Z`). To move to a newer release, change
-that version in your repo on GitHub, then run `sudo bash install.sh` on the
+that version in your repo on GitHub, then run `sudo postiz update` on the
 server. It takes a backup first, so a bad release can be undone.
 
 ## Backups
@@ -189,9 +199,8 @@ The file contains your secrets, so it is readable by root only.
 **Restore** (replaces all current data, asks you to confirm):
 
 ```bash
-cd /opt/postiz/selfhost
-sudo ./backup.sh list
-sudo ./backup.sh restore /var/backups/postiz/postiz-20270101-031700.tar.gz
+sudo postiz backups
+sudo postiz restore /var/backups/postiz/postiz-20270101-031700.tar.gz
 ```
 
 **Copy backups off the server (recommended).** A backup that lives only on
@@ -204,16 +213,16 @@ sudo apt-get install -y rclone
 sudo rclone config create r2 s3 provider=Cloudflare \
   access_key_id=YOUR_KEY secret_access_key=YOUR_SECRET \
   endpoint=https://YOUR_ACCOUNT_ID.r2.cloudflarestorage.com
-echo 'BACKUP_REMOTE=r2:postiz-backups' | sudo tee -a /opt/postiz/selfhost/.env
-sudo /opt/postiz/selfhost/backup.sh       # test it now
+sudo postiz set BACKUP_REMOTE=r2:postiz-backups
+sudo postiz backup                        # test it now
 ```
 
-`sudo ./check.sh` tells you whether a recent backup exists and whether it is
+`sudo postiz check` tells you whether a recent backup exists and whether it is
 being copied off the server.
 
 **Move to a new server:** install there with the same `--domain` (after
 pointing the DNS record at the new IP), copy a backup file over, and run
-`sudo ./backup.sh restore <file>`. Restore also brings back the secret that
+`sudo postiz restore <file>`. Restore also brings back the secret that
 your connected channels are encrypted with, so they keep working. Your social
 app keys are in the `env` file inside the backup (`tar -xzOf <file> env`);
 copy the ones you use into the new `.env`.
@@ -230,13 +239,13 @@ By default you run the official Postiz image. To run the code in **your fork**:
    minutes; free for public repos). Run it again whenever you change the code.
 2. Your profile → **Packages → postiz-app → Package settings → Change
    visibility → Public**. The image has no secrets in it.
-3. On the server: `sudo bash /opt/postiz/selfhost/install.sh --image ghcr.io/maewills/postiz-app:latest`
+3. On the server: `sudo postiz update --image ghcr.io/maewills/postiz-app:latest`
 
 ## Oracle keeps it free: good to know
 
 - Oracle may reclaim an Always Free VM that is **idle** for 7 days (CPU, network
   *and* memory all under 20%). Postiz's memory use normally keeps it above
-  that line; `sudo ./check.sh` shows the current figure and warns if it is
+  that line; `sudo postiz check` shows the current figure and warns if it is
   under 20%. Upgrading the account to Pay As You Go is widely
   reported to end idle reclaiming while Always Free resources stay free,
   though Oracle's documentation does not promise it.
@@ -265,16 +274,18 @@ that sign-up is closed.
 | Installer: "not reachable from the internet" | Step 1.3 (Security List ports 80,443), then run the installer again |
 | Installer: "edited by hand" | Settings belong in `.env`. Undo edits to kit files with `sudo git -C /opt/postiz checkout -- .` |
 | Social login says "redirect URI mismatch" | The developer app's callback must be `<your address>/integrations/social/<platform>` |
-| Login loops | The address in `.env` must match the browser bar exactly: `sudo ./setup.sh --set-url https://…` |
-| Posts stay "scheduled" | `sudo ./check.sh`; the background worker line must pass; then `docker compose logs postiz` |
-| Need to let someone else sign up | Set `DISABLE_REGISTRATION=false` in `.env`, `docker compose up -d`, let them register, set it back to `true` |
-| Start over (deletes **all** data) | `sudo docker compose down -v && sudo ./setup.sh --force && sudo bash install.sh` |
+| Login loops | The address must match the browser bar exactly: `sudo postiz update --domain postiz.yourdomain.com` |
+| Posts stay "scheduled" | `sudo postiz check`; the background worker line must pass; then `sudo postiz logs` |
+| `cd /opt/postiz/selfhost`: "Permission denied" | Expected, the folder is root-only. Use `sudo postiz …` instead |
+| Need to let someone else sign up | `sudo postiz set DISABLE_REGISTRATION=false`, let them register, then `sudo postiz set DISABLE_REGISTRATION=true` |
+| Start over (deletes **all** data) | `sudo bash -c 'cd /opt/postiz/selfhost && docker compose down -v && rm .env && bash install.sh --domain postiz.yourdomain.com --email you@example.com'` |
 
 | File | What it does |
 | --- | --- |
 | `install.sh` | One-command secure cloud install / update (`--help` lists options) |
 | `setup.sh` | Creates `.env` with random secrets; `--set-url` changes the address |
 | `docker-compose.yml` | Postiz, Postgres, Redis, Temporal, Caddy (HTTPS), optional tunnel |
+| `postiz.sh` | The `postiz` command: everyday tasks without entering the folder |
 | `backup.sh` | Nightly backup, `restore`, `list` |
 | `check.sh` | Health, security and backup check |
 | `tests/run.sh` | Automated tests for this kit (`sudo bash selfhost/tests/run.sh`) |

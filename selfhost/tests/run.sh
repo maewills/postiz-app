@@ -111,6 +111,22 @@ t ".env is private (600)" test "$(stat -c %a "$ENVF")" = 600
 t "install folder is private (700)" test "$(stat -c %a "$DIR")" = 700
 t "login saved for root only" test "$(stat -c %a "$BOX/root/root/postiz-first-login.txt")" = 600
 t "printed password matches the one sent" bash -c "p=\$(sed -n 's/.*Password: *//p' '$OUT' | head -1); [[ \${#p} == 20 ]] && grep -qF \"\\\"password\\\":\\\"\$p\\\"\" '$BOX/state/register-body'"
+t "'postiz' command installed for everyone" test "$(stat -c %a "$BOX/root/usr/local/bin/postiz")" = 755
+t "'postiz' command points at the kit and asks for sudo" bash -c "grep -qF \"exec '$DIR/selfhost/postiz.sh'\" '$BOX/root/usr/local/bin/postiz' && grep -q 'exec sudo' '$BOX/root/usr/local/bin/postiz'"
+pz() { PATH="$STUBS:$REAL_PATH" STUB_STATE="$BOX/state" "$DIR/selfhost/postiz.sh" "$@"; }
+: > "$BOX/state/events"
+t "postiz set saves several settings" pz set LINKEDIN_CLIENT_ID=abc 'LINKEDIN_CLIENT_SECRET=x=y z'
+t "setting saved" has "$ENVF" "LINKEDIN_CLIENT_ID=abc"
+t "value with = and spaces saved exactly" has "$ENVF" "LINKEDIN_CLIENT_SECRET=x=y z"
+t "postiz set applies the change" test "$(events | wc -l)" = 1
+t "existing key is replaced, not duplicated" bash -c "$(declare -f pz); STUBS='$STUBS' REAL_PATH='$REAL_PATH' BOX='$BOX' DIR='$DIR' pz set LINKEDIN_CLIENT_ID=new >/dev/null && [[ \$(grep -c '^LINKEDIN_CLIENT_ID=' '$ENVF') == 1 ]] && grep -q '^LINKEDIN_CLIENT_ID=new$' '$ENVF'"
+t "postiz get reads it back" test "$(pz get LINKEDIN_CLIENT_ID)" = new
+t ".env stays private after set" test "$(stat -c %a "$ENVF")" = 600
+t "refuses to change installer-managed settings" fails pz set JWT_SECRET=oops
+t "refuses a bad setting name" fails pz set 'bad name=1'
+t "a typo saves nothing" bash -c "$(declare -f pz fails); STUBS='$STUBS' REAL_PATH='$REAL_PATH' BOX='$BOX' DIR='$DIR'; fails pz set GOOD_ONE=1 bad-key=2 && ! grep -q GOOD_ONE '$ENVF'"
+t "unknown command fails with help" fails pz frobnicate
+t "postiz help lists commands" bash -c "'$DIR/selfhost/postiz.sh' help | grep -q 'set KEY=VALUE'"
 t "nightly backup scheduled" has "$BOX/root/etc/cron.d/postiz-backup" "$DIR/selfhost/backup.sh"
 t "SSH passwords turned off (a key exists)" has "$BOX/root/etc/ssh/sshd_config.d/10-postiz-hardening.conf" "PasswordAuthentication no"
 t "opens only web ports in the firewall" bash -c "grep -c '^iptables -C INPUT' '$BOX/state/log' | grep -qx 3"
